@@ -1230,7 +1230,7 @@ object RunTracker {
             lastProcessedLocationNanos = 0L
             lastFusedLocationMs = 0L
             sessionStartRealtimeNanos = SystemClock.elapsedRealtimeNanos()
-            startSessionClock(forceReset = !isSessionClockRunning)
+            startSessionClock(forceReset = true)
             lastAccuracyMeters = 0f
             recentPaceSamples.clear()
             synchronized(rollingSpeedWindowMps) { rollingSpeedWindowMps.clear() }
@@ -1351,6 +1351,7 @@ object RunTracker {
     }
 
     fun stop() {
+        pauseSessionClock()
         if (!isTracking) return
         watchdogJob?.cancel()
         watchdogJob = null

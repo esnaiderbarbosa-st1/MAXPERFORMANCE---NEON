@@ -110,6 +110,48 @@ import com.example.services.HrConnectionState
 
 private val START_TEXT_COLOR = Color.White
 
+internal fun startOutdoorTrackingServiceWithRollback(
+    context: Context,
+    viewModel: MainViewModel,
+    sessionId: String? = null,
+    resetMetrics: Boolean = true,
+    hasLocationPermission: () -> Boolean = { RunTracker.hasLocationPermission(context) },
+    startTrackerAction: (Context, Boolean) -> Unit = { ctx, reset -> RunTracker.start(ctx, resetMetrics = reset) },
+    startForegroundServiceAction: (Context, Intent) -> Unit = { ctx, intent ->
+        ContextCompat.startForegroundService(ctx, intent)
+    }
+): Boolean {
+    if (!hasLocationPermission()) {
+        return false
+    }
+    // Sincroniza flag transitoria e estado de corrida ativa ANTES de startForegroundService
+    // para impedir que onResume()/cancelOrphanNotifications encerre o servico durante o arranque.
+    RunningTrackingService.markStartPending()
+    com.example.MainActivity.isRunningSessionActive = true
+    viewModel.isRunningHudActive.value = true
+    RunTracker.startSessionClock(forceReset = resetMetrics)
+    runCatching {
+        startTrackerAction(context, resetMetrics)
+    }
+    return try {
+        val intent = Intent(context, RunningTrackingService::class.java).apply {
+            action = RunningTrackingService.ACTION_START
+            sessionId?.takeIf { it.isNotBlank() }?.let {
+                putExtra(RunningTrackingService.EXTRA_SESSION_ID, it)
+            }
+        }
+        startForegroundServiceAction(context, intent)
+        true
+    } catch (e: Throwable) {
+        RunningTrackingService.clearStartPending()
+        com.example.MainActivity.isRunningSessionActive = false
+        viewModel.isRunningHudActive.value = false
+        runCatching { RunTracker.stop() }
+        com.example.utils.CrashLog.record(e, "RunningModuleScreen.startOutdoorService", context)
+        false
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun RunningModuleScreen(viewModel: MainViewModel) {
@@ -133,31 +175,13 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
     var showGpsStatusDialog by remember { mutableStateOf(false) }
     var measuredDistanceMeters by rememberSaveable { mutableIntStateOf(0) }
 
-    fun startOutdoorService(sessionId: String? = null) {
-        if (!RunTracker.hasLocationPermission(context)) {
-            return
-        }
-        // Sincroniza flag transitoria e estado de corrida ativa ANTES de startForegroundService
-        // para impedir que onResume()/cancelOrphanNotifications encerre o servico durante o arranque.
-        RunningTrackingService.markStartPending()
-        com.example.MainActivity.isRunningSessionActive = true
-        viewModel.isRunningHudActive.value = true
-        RunTracker.startSessionClock(forceReset = false)
-        runCatching {
-            RunTracker.start(context)
-        }
-        try {
-            val intent = Intent(context, RunningTrackingService::class.java).apply {
-                action = RunningTrackingService.ACTION_START
-                sessionId?.takeIf { it.isNotBlank() }?.let {
-                    putExtra(RunningTrackingService.EXTRA_SESSION_ID, it)
-                }
-            }
-            ContextCompat.startForegroundService(context, intent)
-        } catch (e: Throwable) {
-            RunningTrackingService.clearStartPending()
-            com.example.utils.CrashLog.record(e, "RunningModuleScreen.startOutdoorService", context)
-        }
+    fun startOutdoorService(sessionId: String? = null, resetMetrics: Boolean = true): Boolean {
+        return startOutdoorTrackingServiceWithRollback(
+            context = context,
+            viewModel = viewModel,
+            sessionId = sessionId,
+            resetMetrics = resetMetrics
+        )
     }
 
     fun stopOutdoorService() {
@@ -272,9 +296,15 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
             calibratedMaxHrBpm = userProfile.fcMaxCalibradaBpm
         )
     }
+    val initialSavedRunMode = remember(context) {
+        com.example.utils.RunModeSelectionStore.loadSelection(context)
+    }
+    val hasInitialSavedRunMode = remember(context) {
+        com.example.utils.RunModeSelectionStore.hasSavedSelection(context)
+    }
     var showAnamnesisModal by rememberSaveable { mutableStateOf(false) }
     var showRxWorkoutLibraryModal by rememberSaveable { mutableStateOf(false) }
-    var selectedRxWorkoutCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedRxWorkoutCode by rememberSaveable { mutableStateOf(initialSavedRunMode.rxWorkoutCode) }
     val selectedRxWorkout = remember(selectedRxWorkoutCode) {
         com.example.ui.components.RunnerAnamnesisManager.RX_PRO_WORKOUT_CATALOG.firstOrNull { it.code == selectedRxWorkoutCode }
     }
@@ -341,7 +371,39 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
     // Active session state — Padrão obrigatório: Ar Livre (isIndoor = false / OUTDOOR) e GPS Habilitado (isGpsEnabled = true)
     var isHUDActive by rememberSaveable { mutableStateOf(false) }
     var activePlan by rememberSaveable { mutableStateOf<RunningWorkoutPlan?>(null) }
-    var selectedFreeRaceMode by rememberSaveable { mutableStateOf<com.example.engine.FreeRunRaceMode?>(null) }
+    var selectedFreeRaceMode by rememberSaveable { mutableStateOf(initialSavedRunMode.freeRaceMode) }
+    var isTrack400mSelected by rememberSaveable {
+        mutableStateOf(
+            if (hasInitialSavedRunMode) {
+                initialSavedRunMode.isTrack400mSelected
+            } else {
+                val initialProgramId = viewModel.selectedRunningProgramId.value
+                initialProgramId == "fartlek_intervals" || initialProgramId == "tiros_10x400m"
+            }
+        )
+    }
+    fun applyRunModeSelection(
+        freeRaceMode: com.example.engine.FreeRunRaceMode?,
+        track400m: Boolean,
+        rxCode: String?
+    ) {
+        selectedFreeRaceMode = freeRaceMode
+        isTrack400mSelected = track400m
+        selectedRxWorkoutCode = rxCode
+        com.example.utils.RunModeSelectionStore.saveSelection(
+            context = context,
+            freeRaceMode = freeRaceMode,
+            isTrack400mSelected = track400m,
+            rxWorkoutCode = rxCode
+        )
+    }
+    fun resetRunModeSelectionToDefault() {
+        com.example.utils.RunModeSelectionStore.clearSelection(context)
+        selectedFreeRaceMode = null
+        isTrack400mSelected = false
+        selectedRxWorkoutCode = null
+        RunTracker.setTrack400mCalibrationMode(false)
+    }
     var isGentleModeSession by rememberSaveable { mutableStateOf(false) }
     var isIndoor by rememberSaveable { mutableStateOf(false) }
     var isGpsEnabled by rememberSaveable { mutableStateOf(true) }
@@ -405,8 +467,8 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
         RunTracker.clearActiveWorkoutCheckpoint(context)
         RunTracker.reset()
         RunTracker.startSessionClock(forceReset = true)
-        startOutdoorService(autoSavedSessionId)
-        isHUDActive = true
+        val started = startOutdoorService(autoSavedSessionId, resetMetrics = true)
+        isHUDActive = started
     }
 
     // Funcao centralizada de Auto-Start imediato de GPS no clique de "INICIAR"
@@ -467,11 +529,15 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 Toast.makeText(context, "Sem permissão de GPS • Treino em modo cronômetro", Toast.LENGTH_SHORT).show()
                 autoSavedSessionId = UUID.randomUUID().toString()
                 autoSavedSessionTimestamp = System.currentTimeMillis()
+                RunTracker.reset()
+                RunTracker.startSessionClock(forceReset = true)
                 isHUDActive = true
             }
         } else {
             autoSavedSessionId = UUID.randomUUID().toString()
             autoSavedSessionTimestamp = System.currentTimeMillis()
+            RunTracker.reset()
+            RunTracker.startSessionClock(forceReset = true)
             isHUDActive = true
         }
     }
@@ -510,6 +576,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 com.example.MainActivity.markIntentionalExternalNavigation()
                 workoutStartLocationPermissionLauncher.launch(arrayOf(Manifest.permission.ACTIVITY_RECOGNITION))
             } else {
+                RunTracker.startSessionClock(forceReset = true)
                 isHUDActive = true
             }
         }
@@ -579,8 +646,8 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                         }
                         RunTracker.reset()
                         RunTracker.startSessionClock(forceReset = true)
-                        startOutdoorService(autoSavedSessionId)
-                        isHUDActive = true
+                        val started = startOutdoorService(autoSavedSessionId, resetMetrics = true)
+                        isHUDActive = started
                     }
                 }
             }
@@ -603,7 +670,9 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
             }
             if (selectedEnvironment == "OUTDOOR") {
                 if (RunTracker.hasLocationPermission(context) && !RunningTrackingService.isServiceRunning && !RunningTrackingService.isStartPendingActive()) {
-                    startOutdoorService(autoSavedSessionId)
+                    if (!startOutdoorService(autoSavedSessionId, resetMetrics = false)) {
+                        isHUDActive = false
+                    }
                 }
             }
         } else {
@@ -613,6 +682,9 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
     }
 
     LaunchedEffect(Unit) {
+        if (isTrack400mSelected) {
+            RunTracker.setTrack400mCalibrationMode(true)
+        }
         // Garante que a modalidade padrao nasca sempre como Ar Livre (isIndoor = false) e GPS ativo (isGpsEnabled = true)
         if (!isHUDActive && !showSummaryDialog && !RunningTrackingService.isStartPendingActive()) {
             isIndoor = false
@@ -672,6 +744,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 },
                 onRecovered = { recoveredSession ->
                     viewModel.saveRunningSession(recoveredSession)
+                    resetRunModeSelectionToDefault()
                     Toast.makeText(
                         context,
                         "Treino anterior recuperado e salvo no Histórico!",
@@ -720,7 +793,9 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 isGpsEnabled = (newEnv == "OUTDOOR")
                 if (newEnv == "OUTDOOR") {
                     if (RunTracker.hasLocationPermission(context) && !needsActivityRecognitionRequest()) {
-                        startOutdoorService(autoSavedSessionId)
+                        if (!startOutdoorService(autoSavedSessionId, resetMetrics = false)) {
+                            isHUDActive = false
+                        }
                     } else {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             hasRequestedActivityRecognitionOnce = true
@@ -810,6 +885,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 stopOutdoorService()
                 RunTracker.clearActiveWorkoutCheckpoint(context)
                 RunTracker.reset()
+                resetRunModeSelectionToDefault()
                 autoSavedSessionId = null
                 isHUDActive = false
                 activePlan = null
@@ -831,17 +907,8 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 RunningProgramManager.getProgramById(selectedProgramId)
             }
 
-            // selectedWeek, selectedDay e selectedFreeRaceMode já estão elevados no escopo principal
+            // selectedWeek, selectedDay, selectedFreeRaceMode e isTrack400mSelected estao elevados no escopo principal
             var includeWarmupWithStrides by rememberSaveable { mutableStateOf(false) }
-            var isTrack400mSelected by rememberSaveable(selectedProgramId) {
-                mutableStateOf(selectedProgramId == "fartlek_intervals" || selectedProgramId == "tiros_10x400m")
-            }
-            LaunchedEffect(selectedProgramId) {
-                if (selectedProgramId == "free_regenerative") {
-                    selectedRxWorkoutCode = null
-                    selectedFreeRaceMode = null
-                }
-            }
             val activeSelectedPlan = remember(
                 selectedProgramId,
                 selectedWeek,
@@ -2450,9 +2517,11 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                                                         ) {
                                                             Button(
                                                                 onClick = {
-                                                                    selectedFreeRaceMode = draftFreeRaceMode
-                                                                    isTrack400mSelected = draftTrack400mSelected
-                                                                    selectedRxWorkoutCode = draftRxWorkoutCode
+                                                                    applyRunModeSelection(
+                                                                        freeRaceMode = draftFreeRaceMode,
+                                                                        track400m = draftTrack400mSelected,
+                                                                        rxCode = draftRxWorkoutCode
+                                                                    )
                                                                     isIndoor = draftIndoor
                                                                     isGpsEnabled = draftGpsEnabled
                                                                     isGentleModeSession = draftGentleMode
@@ -3227,8 +3296,11 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
             calibration = runnerCalibration,
             selectedRxCode = selectedRxWorkoutCode,
             onSelectRxWorkout = { rxWorkout ->
-                selectedFreeRaceMode = null
-                selectedRxWorkoutCode = rxWorkout.code
+                applyRunModeSelection(
+                    freeRaceMode = null,
+                    track400m = false,
+                    rxCode = rxWorkout.code
+                )
                 showRxWorkoutLibraryModal = false
                 Toast.makeText(
                     context,
@@ -3603,10 +3675,19 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                             Surface(
                                 onClick = {
                                     if (prog.id == "free_regenerative") {
+                                        applyRunModeSelection(
+                                            freeRaceMode = null,
+                                            track400m = false,
+                                            rxCode = null
+                                        )
                                         showPreRunCheckInDialog = false
                                         viewModel.setActivePreRunCheckIn(null)
                                     } else {
-                                        selectedFreeRaceMode = null
+                                        applyRunModeSelection(
+                                            freeRaceMode = null,
+                                            track400m = (prog.id == "fartlek_intervals" || prog.id == "tiros_10x400m"),
+                                            rxCode = null
+                                        )
                                     }
                                     viewModel.selectRunningProgram(prog.id)
                                     viewModel.showRunningProgramsCatalog.value = false
@@ -4004,6 +4085,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 }
                 com.example.services.RunningDailyReminderManager.markRunCompletedToday(context)
                 RunTracker.reset()
+                resetRunModeSelectionToDefault()
                 autoSavedSessionId = null
                 completedRoutePointsJson = null
                 viewModel.setActivePreRunCheckIn(null)
@@ -4122,6 +4204,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 com.example.utils.AudioSynth.playTickSound()
                 viewModel.navigateToScreen(AppScreen.SHARE_CARD)
                 RunTracker.reset()
+                resetRunModeSelectionToDefault()
                 autoSavedSessionId = null
                 completedRoutePointsJson = null
                 viewModel.setActivePreRunCheckIn(null)
@@ -4137,6 +4220,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 }
                 RunTracker.clearActiveWorkoutCheckpoint(context)
                 RunTracker.reset()
+                resetRunModeSelectionToDefault()
                 autoSavedSessionId = null
                 completedRoutePointsJson = null
                 viewModel.setActivePreRunCheckIn(null)
@@ -4157,6 +4241,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                 }
                 RunTracker.clearActiveWorkoutCheckpoint(context)
                 RunTracker.reset()
+                resetRunModeSelectionToDefault()
                 autoSavedSessionId = null
                 completedRoutePointsJson = null
                 viewModel.setActivePreRunCheckIn(null)

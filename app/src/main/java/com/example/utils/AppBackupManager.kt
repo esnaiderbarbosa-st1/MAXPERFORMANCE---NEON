@@ -15,7 +15,10 @@ import com.example.data.model.WorkoutSessionEntity
 import com.example.data.model.toUpcomingRaceEvents
 import com.example.data.model.toUpcomingRacesJson
 import com.example.data.repository.GymHistoryRepository
+import com.example.data.repository.HydrationBackupData
+import com.example.data.repository.HydrationRepository
 import com.example.domain.recomp.BodyRecompEngine
+import com.example.services.HydrationReminderManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -36,7 +39,8 @@ data class AppBackupPayload(
     val gymSessions: List<GymWorkoutSession> = emptyList(),
     val bioimpedanceRecords: List<BioimpedanceRecord> = emptyList(),
     val upcomingRaces: List<UpcomingRaceEvent> = emptyList(),
-    val runningShoes: List<RunningShoe> = emptyList()
+    val runningShoes: List<RunningShoe> = emptyList(),
+    val hydration: HydrationBackupData? = null
 )
 
 data class BackupSummary(
@@ -48,7 +52,8 @@ data class BackupSummary(
     val gymSessionsCount: Int,
     val bioimpedanceRecordsCount: Int,
     val upcomingRacesCount: Int,
-    val runningShoesCount: Int = 0
+    val runningShoesCount: Int = 0,
+    val hasHydration: Boolean = false
 ) {
     val totalItems: Int
         get() = (if (hasUserProfile) 1 else 0) +
@@ -96,7 +101,8 @@ object AppBackupManager {
         "\"gymSessions\"",
         "\"bioimpedanceRecords\"",
         "\"upcomingRaces\"",
-        "\"runningShoes\""
+        "\"runningShoes\"",
+        "\"hydration\""
     )
 
     private val backupAdapter by lazy {
@@ -168,7 +174,8 @@ object AppBackupManager {
             gymSessionsCount = payload.gymSessions.size,
             bioimpedanceRecordsCount = payload.bioimpedanceRecords.size,
             upcomingRacesCount = payload.upcomingRaces.size,
-            runningShoesCount = payload.runningShoes.size
+            runningShoesCount = payload.runningShoes.size,
+            hasHydration = payload.hydration != null
         )
     }
 
@@ -200,6 +207,8 @@ object AppBackupManager {
             "${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE})"
         }.getOrDefault("")
 
+        val hydrationData = HydrationRepository.exportForBackup(appContext)
+
         AppBackupPayload(
             backupVersion = CURRENT_BACKUP_VERSION,
             exportedAtMillis = System.currentTimeMillis(),
@@ -212,7 +221,8 @@ object AppBackupManager {
             gymSessions = gymSessions,
             bioimpedanceRecords = bioimpedanceRecords,
             upcomingRaces = upcomingRaces,
-            runningShoes = runningShoes
+            runningShoes = runningShoes,
+            hydration = hydrationData
         )
     }
 
@@ -341,6 +351,16 @@ object AppBackupManager {
                     mainPrefs.edit()
                         .putBoolean(KEY_RUNNING_SHOES_INITIALIZED, true)
                         .apply()
+                }
+
+                // 8. Hidratação (SharedPreferences JSON - compatível com backups antigos sem bloco hydration)
+                payload.hydration?.let { hydrationBackup ->
+                    val restoredHydration = HydrationRepository.restoreFromBackup(appContext, hydrationBackup)
+                    if (restoredHydration.config.enabled) {
+                        HydrationReminderManager.schedulePeriodicReminders(appContext)
+                    } else {
+                        HydrationReminderManager.cancelReminders(appContext)
+                    }
                 }
 
                 summarize(payload)
