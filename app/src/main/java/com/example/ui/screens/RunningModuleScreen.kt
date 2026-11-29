@@ -137,6 +137,12 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
         if (!RunTracker.hasLocationPermission(context)) {
             return
         }
+        // Sincroniza flag transitoria e estado de corrida ativa ANTES de startForegroundService
+        // para impedir que onResume()/cancelOrphanNotifications encerre o servico durante o arranque.
+        RunningTrackingService.markStartPending()
+        com.example.MainActivity.isRunningSessionActive = true
+        viewModel.isRunningHudActive.value = true
+        RunTracker.startSessionClock(forceReset = false)
         runCatching {
             RunTracker.start(context)
         }
@@ -149,6 +155,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
             }
             ContextCompat.startForegroundService(context, intent)
         } catch (e: Throwable) {
+            RunningTrackingService.clearStartPending()
             com.example.utils.CrashLog.record(e, "RunningModuleScreen.startOutdoorService", context)
         }
     }
@@ -342,6 +349,8 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
     var showEnvironmentSheet by remember { mutableStateOf(false) }
     var showSystemGpsDisabledDialog by remember { mutableStateOf(false) }
     var pendingAutoStartAfterGpsSettings by rememberSaveable { mutableStateOf(false) }
+    var showBatteryOptPromptDialog by remember { mutableStateOf(false) }
+    var pendingAutoStartAfterBatteryOpt by rememberSaveable { mutableStateOf(false) }
     var showSummaryDialog by rememberSaveable { mutableStateOf(false) }
     var wasSessionAutoSaved by rememberSaveable { mutableStateOf(false) }
     var showRecoverCompletedWorkoutDialog by rememberSaveable { mutableStateOf(false) }
@@ -390,7 +399,17 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
         // REGRA ABSOLUTA: JAMAIS inicia corrida ou dispara o Foreground Service!
     }
 
-    // Função centralizada de Auto-Start imediato de GPS no clique de "INICIAR"
+    fun proceedStartOutdoorWorkoutNow() {
+        autoSavedSessionId = UUID.randomUUID().toString()
+        autoSavedSessionTimestamp = System.currentTimeMillis()
+        RunTracker.clearActiveWorkoutCheckpoint(context)
+        RunTracker.reset()
+        RunTracker.startSessionClock(forceReset = true)
+        startOutdoorService(autoSavedSessionId)
+        isHUDActive = true
+    }
+
+    // Funcao centralizada de Auto-Start imediato de GPS no clique de "INICIAR"
     fun startOutdoorWorkoutNowWithSystemCheck() {
         isIndoor = false
         isGpsEnabled = true
@@ -400,12 +419,11 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
             showSystemGpsDisabledDialog = true
             return
         }
-        autoSavedSessionId = UUID.randomUUID().toString()
-        autoSavedSessionTimestamp = System.currentTimeMillis()
-        RunTracker.clearActiveWorkoutCheckpoint(context)
-        RunTracker.reset()
-        startOutdoorService(autoSavedSessionId)
-        isHUDActive = true
+        if (com.example.utils.BatteryOptimizationHelper.shouldShowBatteryOptimizationPrompt(context)) {
+            showBatteryOptPromptDialog = true
+            return
+        }
+        proceedStartOutdoorWorkoutNow()
     }
 
     var hasRequestedActivityRecognitionOnce by rememberSaveable { mutableStateOf(false) }
@@ -536,21 +554,34 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
         }
     }
 
-    // Quando o usuário volta das Configurações de Localização do Android após ativar o GPS, inicia automaticamente
+    // Quando o usuario volta das Configuracoes de Localizacao ou Bateria do Android, inicia automaticamente
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, pendingAutoStartAfterGpsSettings, activePlan) {
+    DisposableEffect(lifecycleOwner, pendingAutoStartAfterGpsSettings, pendingAutoStartAfterBatteryOpt, activePlan) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                if (pendingAutoStartAfterGpsSettings && activePlan != null && RunTracker.isSystemGpsEnabled(context)) {
+                if (pendingAutoStartAfterBatteryOpt && activePlan != null) {
+                    pendingAutoStartAfterBatteryOpt = false
+                    showBatteryOptPromptDialog = false
+                    if (RunTracker.isSystemGpsEnabled(context)) {
+                        proceedStartOutdoorWorkoutNow()
+                    } else {
+                        showSystemGpsDisabledDialog = true
+                    }
+                } else if (pendingAutoStartAfterGpsSettings && activePlan != null && RunTracker.isSystemGpsEnabled(context)) {
                     pendingAutoStartAfterGpsSettings = false
                     showSystemGpsDisabledDialog = false
-                    if (autoSavedSessionId.isNullOrBlank()) {
-                        autoSavedSessionId = UUID.randomUUID().toString()
-                        autoSavedSessionTimestamp = System.currentTimeMillis()
+                    if (com.example.utils.BatteryOptimizationHelper.shouldShowBatteryOptimizationPrompt(context)) {
+                        showBatteryOptPromptDialog = true
+                    } else {
+                        if (autoSavedSessionId.isNullOrBlank()) {
+                            autoSavedSessionId = UUID.randomUUID().toString()
+                            autoSavedSessionTimestamp = System.currentTimeMillis()
+                        }
+                        RunTracker.reset()
+                        RunTracker.startSessionClock(forceReset = true)
+                        startOutdoorService(autoSavedSessionId)
+                        isHUDActive = true
                     }
-                    RunTracker.reset()
-                    startOutdoorService(autoSavedSessionId)
-                    isHUDActive = true
                 }
             }
         }
@@ -563,12 +594,15 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
     LaunchedEffect(isHUDActive) {
         viewModel.isRunningHudActive.value = isHUDActive
         if (isHUDActive) {
+            if (RunningTrackingService.isServiceRunning) {
+                RunningTrackingService.clearStartPending()
+            }
             runCatching {
                 bleManager.resetSessionStats()
                 bleManager.startTimelineRecording()
             }
             if (selectedEnvironment == "OUTDOOR") {
-                if (RunTracker.hasLocationPermission(context) && !RunningTrackingService.isServiceRunning) {
+                if (RunTracker.hasLocationPermission(context) && !RunningTrackingService.isServiceRunning && !RunningTrackingService.isStartPendingActive()) {
                     startOutdoorService(autoSavedSessionId)
                 }
             }
@@ -579,8 +613,8 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        // Garante que a modalidade padrão nasça sempre como Ar Livre (isIndoor = false) e GPS ativo (isGpsEnabled = true)
-        if (!isHUDActive && !showSummaryDialog) {
+        // Garante que a modalidade padrao nasca sempre como Ar Livre (isIndoor = false) e GPS ativo (isGpsEnabled = true)
+        if (!isHUDActive && !showSummaryDialog && !RunningTrackingService.isStartPendingActive()) {
             isIndoor = false
             isGpsEnabled = true
             selectedEnvironment = "OUTDOOR"
@@ -663,7 +697,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
         val defaultShoeNameForHud = remember(runningShoes) {
             val activeShoe = runningShoes.firstOrNull { it.isDefault && !it.isRetired }
                 ?: runningShoes.firstOrNull { !it.isRetired }
-            activeShoe?.let { "${it.brand} ${it.name}" } ?: "Olympikus Corre 4"
+            activeShoe?.fullDisplayName() ?: ""
         }
         RunningHUD(
             plan = activePlan!!,
@@ -3044,6 +3078,80 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
         )
     }
 
+    // Dialogo unico explicativo para isencao de otimizacao de bateria (evita corte de GPS com tela apagada)
+    if (showBatteryOptPromptDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                com.example.utils.BatteryOptimizationHelper.markPromptHandled(context)
+                showBatteryOptPromptDialog = false
+                pendingAutoStartAfterBatteryOpt = false
+                proceedStartOutdoorWorkoutNow()
+            },
+            containerColor = Color(0xFF151922),
+            title = {
+                Text(
+                    text = "Manter GPS Ativo com Tela Apagada",
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Para evitar que o sistema interrompa o cronometro e o GPS quando o celular ficar no bolso com a tela apagada, permita que o MAX Performance rode sem restricoes de bateria.",
+                    color = RunColors.textSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        AudioSynth.playTickSound()
+                        com.example.utils.BatteryOptimizationHelper.markPromptHandled(context)
+                        showBatteryOptPromptDialog = false
+                        val openedSettings = com.example.utils.BatteryOptimizationHelper.requestIgnoreBatteryOptimizationsSafely(context)
+                        if (openedSettings) {
+                            pendingAutoStartAfterBatteryOpt = true
+                        } else {
+                            pendingAutoStartAfterBatteryOpt = false
+                            proceedStartOutdoorWorkoutNow()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00B0FF)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("battery_opt_allow_button")
+                ) {
+                    Text(
+                        text = "PERMITIR EM SEGUNDO PLANO",
+                        color = Color(0xFF06101E),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.5.sp
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        AudioSynth.playTickSound()
+                        com.example.utils.BatteryOptimizationHelper.markPromptHandled(context)
+                        showBatteryOptPromptDialog = false
+                        pendingAutoStartAfterBatteryOpt = false
+                        proceedStartOutdoorWorkoutNow()
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("battery_opt_skip_button")
+                ) {
+                    Text("Continuar assim mesmo", color = RunColors.textSecondary, fontSize = 12.sp)
+                }
+            }
+        )
+    }
+
     val paceCalibrationMode by viewModel.paceCalibrationMode.collectAsState()
     val lastPaceCalibrationTimestamp by viewModel.lastPaceCalibrationTimestamp.collectAsState()
     val runningPaceAnalysis = remember(
@@ -3853,7 +3961,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                     environment = sessionEnv,
                     painResponse = painResponse,
                     isGentleMode = isGentleModeSession,
-                    shoeName = shoeName,
+                    shoeName = shoeName?.trim()?.ifBlank { null },
                     avgHr = resolvedAvgHr,
                     maxHr = resolvedMaxHr,
                     mainRunDurationSec = if (hasMainRunIsolation) completedMainRunDurationSec else null,
@@ -3968,7 +4076,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                     environment = sessionEnv,
                     painResponse = painResponse,
                     isGentleMode = isGentleModeSession,
-                    shoeName = shoeName,
+                    shoeName = shoeName?.trim()?.ifBlank { null },
                     avgHr = resolvedAvgHr,
                     maxHr = resolvedMaxHr,
                     mainRunDurationSec = if (hasMainRunIsolation) completedMainRunDurationSec else null,
@@ -4110,7 +4218,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
         val defaultShoeForRecover = remember(runningShoes) {
             val activeShoe = runningShoes.firstOrNull { it.isDefault && !it.isRetired }
                 ?: runningShoes.firstOrNull { !it.isRetired }
-            activeShoe?.let { "${it.brand} ${it.name}" } ?: "Olympikus Corre 4"
+            activeShoe?.fullDisplayName() ?: ""
         }
         com.example.ui.components.RecoverCompletedWorkoutDialog(
             programId = currentProgId,
@@ -4138,7 +4246,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                     environment = env,
                     painResponse = null,
                     isGentleMode = false,
-                    shoeName = shoe
+                    shoeName = shoe.trim().ifBlank { null }
                 )
                 viewModel.saveRunningSession(recoveredSession)
                 RunTracker.persistSessionDirectlyToDb(context, recoveredSession)
@@ -4878,7 +4986,7 @@ fun RunningHUD(
     dayNumber: Int = 1,
     sessionIdForCheckpoint: String = "auto_checkpoint_session",
     sessionStartTimestampMs: Long = 0L,
-    defaultShoeName: String = "Olympikus Corre 4",
+    defaultShoeName: String = "",
     environment: String = "OUTDOOR",
     baselinePaceMinPerKm: Float? = null,
     athleteAge: Int? = null,
@@ -4937,6 +5045,9 @@ fun RunningHUD(
         com.example.MainActivity.isWristGuardEnabled = isWristLockActive
     }
 
+    var accumulatedElapsedMs by rememberSaveable { mutableLongStateOf(RunTracker.getSessionElapsedMs()) }
+    var lastTickRealtime by rememberSaveable { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+
     // Camada 1 (Flags de Janela de Alta Prioridade) + Camada 2 (Auto-Recuperação de Foco em 450ms)
     val hudLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(hudLifecycleOwner, activity) {
@@ -4947,17 +5058,18 @@ fun RunningHUD(
             if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
                 event == androidx.lifecycle.Lifecycle.Event.ON_STOP
             ) {
-                if (com.example.MainActivity.isRunningSessionActive &&
-                    com.example.MainActivity.isWristGuardEnabled &&
-                    !com.example.MainActivity.isWithinIntentionalExternalNav()
+                if (com.example.MainActivity.shouldAllowWristGuardFocusRecovery(
+                        context = context,
+                        requireNotInForeground = false
+                    )
                 ) {
                     hudScope.launch {
                         delay(450L)
                         runCatching {
-                            if (com.example.MainActivity.isRunningSessionActive &&
-                                com.example.MainActivity.isWristGuardEnabled &&
-                                !com.example.MainActivity.isAppInForeground &&
-                                !com.example.MainActivity.isWithinIntentionalExternalNav()
+                            if (com.example.MainActivity.shouldAllowWristGuardFocusRecovery(
+                                    context = context,
+                                    requireNotInForeground = true
+                                )
                             ) {
                                 val frontIntent = Intent(context, com.example.MainActivity::class.java).apply {
                                     addFlags(
@@ -4974,6 +5086,10 @@ fun RunningHUD(
             } else if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 isSystemGpsProviderOn = RunTracker.isSystemGpsEnabled(context)
                 com.example.MainActivity.updateRunningSessionWindowShield(activity, true)
+                // Re-sincroniza cronometro imediatamente com o relogio monotonico do RunTracker ao reacender a tela
+                val resumedNow = SystemClock.elapsedRealtime()
+                accumulatedElapsedMs = RunTracker.getSessionElapsedMs(resumedNow)
+                lastTickRealtime = resumedNow
                 if (environment == "OUTDOOR" &&
                     isSystemGpsProviderOn &&
                     RunTracker.hasLocationPermission(context) &&
@@ -5024,8 +5140,6 @@ fun RunningHUD(
         blocks.indices.filter { it !in skippedBlockIndices }.sumOf { blocks[it].durationSec }
     }
 
-    var accumulatedElapsedMs by rememberSaveable { mutableLongStateOf(0L) }
-    var lastTickRealtime by rememberSaveable { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var isPaused by rememberSaveable { mutableStateOf(false) }
     var showExitConfirmationDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -5239,13 +5353,23 @@ fun RunningHUD(
         }
     }
 
-    // Computação do tempo decorrido baseado no relógio real do sistema (SystemClock.elapsedRealtime)
-    // Usando derivedStateOf para recompor a UI apenas a cada 1 segundo inteiro (evitando recomposição a 4Hz do loop de 250ms)
+    // Garante que o cronometro monotonico do RunTracker esteja ancorado independente da UI
+    LaunchedEffect(sessionIdForCheckpoint) {
+        RunTracker.startSessionClock(initialOffsetMs = accumulatedElapsedMs, forceReset = false)
+        val now = SystemClock.elapsedRealtime()
+        accumulatedElapsedMs = RunTracker.getSessionElapsedMs(now)
+        lastTickRealtime = now
+    }
+
+    // Computacao do tempo decorrido baseada no relogio monotonico do RunTracker (SystemClock.elapsedRealtime descontando pausas)
+    // Usando derivedStateOf para recompor a UI apenas a cada 1 segundo inteiro
     val totalElapsedSeconds by remember(isPaused) {
         derivedStateOf {
-            val currentRealtime = SystemClock.elapsedRealtime()
-            val totalElapsedMs = accumulatedElapsedMs + if (!isPaused) (currentRealtime - lastTickRealtime).coerceAtLeast(0L) else 0L
-            (totalElapsedMs / 1000L).toInt()
+            // Le accumulatedElapsedMs/lastTickRealtime para assinar atualizacoes de tick/resume, mas deriva do relogio real
+            val anchorTick = lastTickRealtime
+            val syncedMs = RunTracker.getSessionElapsedMs(maxOf(SystemClock.elapsedRealtime(), anchorTick))
+            val effectiveMs = maxOf(accumulatedElapsedMs, syncedMs)
+            (effectiveMs / 1000L).toInt()
         }
     }
 
@@ -5584,20 +5708,21 @@ fun RunningHUD(
     var lastDistanceOrTimeMilestoneSec by rememberSaveable { mutableIntStateOf(0) }
     var lastThreeMinCheckpointSlot by rememberSaveable { mutableIntStateOf(0) }
 
-    // (A) Cronômetro por relógio real (Ticker loop 250ms)
+    // (A) Cronometro derivado do relogio monotonico do RunTracker (independente da UI viva)
     LaunchedEffect(isPaused, isGentleMode) {
         if (!isPaused) {
-            lastTickRealtime = SystemClock.elapsedRealtime()
+            RunTracker.startSessionClock(initialOffsetMs = accumulatedElapsedMs, forceReset = false)
             var secondAccumulatorMs = 0L
             while (!isPaused) {
                 delay(250L)
                 val now = SystemClock.elapsedRealtime()
-                val delta = (now - lastTickRealtime).coerceAtLeast(0L)
+                val currentElapsedMs = RunTracker.getSessionElapsedMs(now)
+                val delta = (currentElapsedMs - accumulatedElapsedMs).coerceAtLeast(0L)
                 lastTickRealtime = now
-                accumulatedElapsedMs += delta
+                accumulatedElapsedMs = currentElapsedMs
                 secondAccumulatorMs += delta
 
-                val elapsedSec = (accumulatedElapsedMs / 1000L).toInt()
+                val elapsedSec = (currentElapsedMs / 1000L).toInt()
 
                 // Watchdog de Audio Ducking também verificado a cada tick
                 val isCurrentlySpeaking = try { ttsEngine?.isSpeaking == true } catch (_: Exception) { false }
@@ -6886,6 +7011,7 @@ fun RunningHUD(
                         }
                         accumulatedElapsedMs = targetEffectiveSec * 1000L
                         lastTickRealtime = now
+                        RunTracker.setSessionClockElapsedMs(targetEffectiveSec * 1000L, now)
                         skippedBlockIndices = newSkipped
                     },
                     onLaunchLiveCamera = launchLiveCameraCapture,
@@ -6913,9 +7039,12 @@ fun RunningHUD(
                         lastInteractionTime = SystemClock.elapsedRealtime()
                         if (!isPaused) {
                             val now = SystemClock.elapsedRealtime()
-                            accumulatedElapsedMs += (now - lastTickRealtime).coerceAtLeast(0L)
+                            RunTracker.pause()
+                            val pausedElapsedMs = RunTracker.getSessionElapsedMs(now)
+                            accumulatedElapsedMs = pausedElapsedMs
+                            lastTickRealtime = now
                             isPaused = true
-                            val pausedElapsedSec = (accumulatedElapsedMs / 1000L).toInt().coerceAtLeast(1)
+                            val pausedElapsedSec = (pausedElapsedMs / 1000L).toInt().coerceAtLeast(1)
                             val estFallback = RunTracker.estimateFallbackDistanceMeters(
                                 plan = plan,
                                 durationSec = pausedElapsedSec,
@@ -6948,7 +7077,9 @@ fun RunningHUD(
                                 )
                             }
                         } else {
+                            RunTracker.resume()
                             lastTickRealtime = SystemClock.elapsedRealtime()
+                            accumulatedElapsedMs = RunTracker.getSessionElapsedMs(lastTickRealtime)
                             isPaused = false
                         }
                     },

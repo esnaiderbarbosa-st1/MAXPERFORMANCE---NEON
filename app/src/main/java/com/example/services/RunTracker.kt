@@ -743,6 +743,81 @@ object RunTracker {
     private var isTracking = false
     private var isPaused = false
 
+    // Cronometro monotonico independente da UI (SystemClock.elapsedRealtime descontando pausas)
+    @Volatile
+    private var sessionClockStartElapsedMs: Long = 0L
+    @Volatile
+    private var sessionClockPausedTotalMs: Long = 0L
+    @Volatile
+    private var sessionClockPauseStartedElapsedMs: Long = 0L
+    @Volatile
+    private var sessionClockOffsetMs: Long = 0L
+    @Volatile
+    private var isSessionClockRunning: Boolean = false
+
+    fun startSessionClock(
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+        initialOffsetMs: Long = 0L,
+        forceReset: Boolean = false
+    ) {
+        if (!isSessionClockRunning || forceReset) {
+            sessionClockStartElapsedMs = nowElapsedMs
+            sessionClockPausedTotalMs = 0L
+            sessionClockPauseStartedElapsedMs = 0L
+            sessionClockOffsetMs = initialOffsetMs.coerceAtLeast(0L)
+            isSessionClockRunning = true
+        }
+    }
+
+    fun pauseSessionClock(nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
+        if (isSessionClockRunning && sessionClockPauseStartedElapsedMs == 0L) {
+            sessionClockPauseStartedElapsedMs = nowElapsedMs
+        }
+    }
+
+    fun resumeSessionClock(nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
+        if (isSessionClockRunning && sessionClockPauseStartedElapsedMs > 0L) {
+            sessionClockPausedTotalMs += (nowElapsedMs - sessionClockPauseStartedElapsedMs).coerceAtLeast(0L)
+            sessionClockPauseStartedElapsedMs = 0L
+        }
+    }
+
+    fun setSessionClockElapsedMs(
+        targetElapsedMs: Long,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime()
+    ) {
+        val safeTarget = targetElapsedMs.coerceAtLeast(0L)
+        val wasPaused = sessionClockPauseStartedElapsedMs > 0L
+        sessionClockStartElapsedMs = nowElapsedMs
+        sessionClockPausedTotalMs = 0L
+        sessionClockOffsetMs = safeTarget
+        sessionClockPauseStartedElapsedMs = if (wasPaused) nowElapsedMs else 0L
+        isSessionClockRunning = true
+    }
+
+    fun getSessionElapsedMs(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Long {
+        if (!isSessionClockRunning) return sessionClockOffsetMs.coerceAtLeast(0L)
+        val effectiveEnd = if (sessionClockPauseStartedElapsedMs > 0L) {
+            sessionClockPauseStartedElapsedMs
+        } else {
+            nowElapsedMs
+        }
+        val activeDelta = (effectiveEnd - sessionClockStartElapsedMs - sessionClockPausedTotalMs).coerceAtLeast(0L)
+        return (sessionClockOffsetMs + activeDelta).coerceAtLeast(0L)
+    }
+
+    fun getSessionElapsedSeconds(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Int {
+        return (getSessionElapsedMs(nowElapsedMs) / 1000L).toInt()
+    }
+
+    fun resetSessionClock() {
+        sessionClockStartElapsedMs = 0L
+        sessionClockPausedTotalMs = 0L
+        sessionClockPauseStartedElapsedMs = 0L
+        sessionClockOffsetMs = 0L
+        isSessionClockRunning = false
+    }
+
     private val recentPaceSamples = mutableListOf<PaceWindowSample>()
 
     private val hardwareStepListener = object : android.hardware.SensorEventListener {
@@ -1155,6 +1230,7 @@ object RunTracker {
             lastProcessedLocationNanos = 0L
             lastFusedLocationMs = 0L
             sessionStartRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+            startSessionClock(forceReset = !isSessionClockRunning)
             lastAccuracyMeters = 0f
             recentPaceSamples.clear()
             synchronized(rollingSpeedWindowMps) { rollingSpeedWindowMps.clear() }
@@ -1186,6 +1262,7 @@ object RunTracker {
             if (sessionStartRealtimeNanos <= 0L) {
                 sessionStartRealtimeNanos = SystemClock.elapsedRealtimeNanos()
             }
+            startSessionClock(forceReset = false)
             if (sessionStartTimeMs <= 0L) {
                 sessionStartTimeMs = System.currentTimeMillis()
                 currentBlockEntryTimeMs = sessionStartTimeMs
@@ -1257,12 +1334,14 @@ object RunTracker {
 
     fun pause() {
         isPaused = true
+        pauseSessionClock()
         needsStepBaselineReanchor = true
         runCatching { com.example.utils.StepCadenceTracker.setPaused(true) }
     }
 
     fun resume() {
         isPaused = false
+        resumeSessionClock()
         needsStepBaselineReanchor = true
         anchorPoint = null
         lastSegmentBearingDegrees = null
@@ -1312,6 +1391,7 @@ object RunTracker {
         lastProcessedLocationNanos = 0L
         lastFusedLocationMs = 0L
         sessionStartRealtimeNanos = 0L
+        resetSessionClock()
         lastAccuracyMeters = 0f
         recentPaceSamples.clear()
         synchronized(rollingSpeedWindowMps) { rollingSpeedWindowMps.clear() }

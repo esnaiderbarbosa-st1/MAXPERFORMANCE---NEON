@@ -6,6 +6,7 @@ import com.example.data.database.AppDatabase
 import com.example.data.model.BioimpedanceRecord
 import com.example.data.model.GymWorkoutSession
 import com.example.data.model.RunningSession
+import com.example.data.model.RunningShoe
 import com.example.data.model.UpcomingRaceEvent
 import com.example.data.model.UserProfileData
 import com.example.data.model.Workout
@@ -18,6 +19,7 @@ import com.example.domain.recomp.BodyRecompEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import com.squareup.moshi.Types
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,7 +35,8 @@ data class AppBackupPayload(
     val workoutSessions: List<WorkoutSessionEntity> = emptyList(),
     val gymSessions: List<GymWorkoutSession> = emptyList(),
     val bioimpedanceRecords: List<BioimpedanceRecord> = emptyList(),
-    val upcomingRaces: List<UpcomingRaceEvent> = emptyList()
+    val upcomingRaces: List<UpcomingRaceEvent> = emptyList(),
+    val runningShoes: List<RunningShoe> = emptyList()
 )
 
 data class BackupSummary(
@@ -44,7 +47,8 @@ data class BackupSummary(
     val workoutSessionsCount: Int,
     val gymSessionsCount: Int,
     val bioimpedanceRecordsCount: Int,
-    val upcomingRacesCount: Int
+    val upcomingRacesCount: Int,
+    val runningShoesCount: Int = 0
 ) {
     val totalItems: Int
         get() = (if (hasUserProfile) 1 else 0) +
@@ -54,7 +58,8 @@ data class BackupSummary(
             workoutSessionsCount +
             gymSessionsCount +
             bioimpedanceRecordsCount +
-            upcomingRacesCount
+            upcomingRacesCount +
+            runningShoesCount
 
     fun toHumanReadableSummary(): String {
         val parts = mutableListOf<String>()
@@ -64,6 +69,7 @@ data class BackupSummary(
         parts.add("$gymTotal registro(s) de musculação")
         parts.add("$bioimpedanceRecordsCount bioimpedância(s)")
         parts.add("$upcomingRacesCount prova(s) futura(s)")
+        parts.add("$runningShoesCount tênis")
         return parts.joinToString(" • ")
     }
 }
@@ -77,6 +83,8 @@ object AppBackupManager {
     const val CURRENT_BACKUP_VERSION = 1
     private const val MAX_PERFORMANCE_PREFS = "max_performance_prefs"
     private const val KEY_UPCOMING_RACES_JSON = "upcoming_races_json_v1"
+    private const val KEY_RUNNING_SHOES_JSON = "running_shoes_json"
+    private const val KEY_RUNNING_SHOES_INITIALIZED = "running_shoes_initialized"
 
     private val KNOWN_SECTION_KEYS = listOf(
         "\"backupVersion\"",
@@ -87,11 +95,17 @@ object AppBackupManager {
         "\"workoutSessions\"",
         "\"gymSessions\"",
         "\"bioimpedanceRecords\"",
-        "\"upcomingRaces\""
+        "\"upcomingRaces\"",
+        "\"runningShoes\""
     )
 
     private val backupAdapter by lazy {
         JsonUtils.moshi.adapter(AppBackupPayload::class.java).indent("  ")
+    }
+
+    private val runningShoesAdapter by lazy {
+        val type = Types.newParameterizedType(List::class.java, RunningShoe::class.java)
+        JsonUtils.moshi.adapter<List<RunningShoe>>(type)
     }
 
     fun suggestedBackupFileName(nowMillis: Long = System.currentTimeMillis()): String {
@@ -153,7 +167,8 @@ object AppBackupManager {
             workoutSessionsCount = payload.workoutSessions.size,
             gymSessionsCount = payload.gymSessions.size,
             bioimpedanceRecordsCount = payload.bioimpedanceRecords.size,
-            upcomingRacesCount = payload.upcomingRaces.size
+            upcomingRacesCount = payload.upcomingRaces.size,
+            runningShoesCount = payload.runningShoes.size
         )
     }
 
@@ -176,6 +191,10 @@ object AppBackupManager {
         val upcomingRaces = runCatching {
             mainPrefs.getString(KEY_UPCOMING_RACES_JSON, null).toUpcomingRaceEvents()
         }.getOrDefault(emptyList())
+        val runningShoes = runCatching {
+            val rawShoes = mainPrefs.getString(KEY_RUNNING_SHOES_JSON, null)
+            if (rawShoes.isNullOrBlank()) emptyList() else (runningShoesAdapter.fromJson(rawShoes) ?: emptyList())
+        }.getOrDefault(emptyList())
 
         val versionLabel = runCatching {
             "${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE})"
@@ -192,7 +211,8 @@ object AppBackupManager {
             workoutSessions = workoutSessions,
             gymSessions = gymSessions,
             bioimpedanceRecords = bioimpedanceRecords,
-            upcomingRaces = upcomingRaces
+            upcomingRaces = upcomingRaces,
+            runningShoes = runningShoes
         )
     }
 
@@ -216,89 +236,122 @@ object AppBackupManager {
     suspend fun importBackupFromUri(
         context: Context,
         uri: Uri,
-        onUpcomingRacesRestored: () -> Unit = {}
-    ): Result<BackupSummary> = withContext(Dispatchers.IO) {
-        val rawJson = runCatching {
-            val inputStream = context.contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("Não foi possível abrir o arquivo selecionado.")
-            inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }.getOrElse { error ->
-            return@withContext Result.failure(error)
-        }
-
-        val payload = parseBackup(rawJson).getOrElse { error ->
-            return@withContext Result.failure(error)
-        }
-
-        runCatching {
-            val appContext = context.applicationContext
-            val db = AppDatabase.getDatabase(appContext)
-
-            // 1. Perfil do usuário
-            payload.userProfile?.let { profile ->
-                db.userDao().insertProfile(profile)
-                WeightCalculator.activeUserProfile = profile
+        onUpcomingRacesRestored: () -> Unit = {},
+        onRunningShoesRestored: () -> Unit = {}
+    ): Result<BackupSummary> {
+        var upcomingRacesRestored = false
+        val result = withContext(Dispatchers.IO) {
+            val rawJson = runCatching {
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Não foi possível abrir o arquivo selecionado.")
+                inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }.getOrElse { error ->
+                return@withContext Result.failure(error)
             }
 
-            // 2. Corridas (Room - REPLACE por id)
-            payload.runningSessions.forEach { session ->
-                db.runningSessionDao().insertRunningSession(session)
+            val payload = parseBackup(rawJson).getOrElse { error ->
+                return@withContext Result.failure(error)
             }
 
-            // 3. Treinos / histórico / sessões de musculação (Room - REPLACE por id)
-            payload.workouts.forEach { workout ->
-                db.workoutDao().insertWorkout(workout)
-            }
-            payload.workoutHistory.forEach { entry ->
-                db.historyDao().insertHistoryEntry(entry)
-            }
-            payload.workoutSessions.forEach { sessionEntity ->
-                db.workoutSessionDao().insertOrUpdate(sessionEntity)
-            }
+            runCatching {
+                val appContext = context.applicationContext
+                val db = AppDatabase.getDatabase(appContext)
 
-            // 4. Histórico detalhado MAX GYM (SharedPreferences - upsert por id)
-            if (payload.gymSessions.isNotEmpty()) {
+                // 1. Perfil do usuário
+                payload.userProfile?.let { profile ->
+                    db.userDao().insertProfile(profile)
+                    WeightCalculator.activeUserProfile = profile
+                }
+
+                // 2. Corridas (Room - REPLACE por id)
+                payload.runningSessions.forEach { session ->
+                    db.runningSessionDao().insertRunningSession(session)
+                }
+
+                // 3. Treinos / histórico / sessões de musculação (Room - REPLACE por id)
+                payload.workouts.forEach { workout ->
+                    db.workoutDao().insertWorkout(workout)
+                }
+                payload.workoutHistory.forEach { entry ->
+                    db.historyDao().insertHistoryEntry(entry)
+                }
+                payload.workoutSessions.forEach { sessionEntity ->
+                    db.workoutSessionDao().insertOrUpdate(sessionEntity)
+                }
+
+                // 4. Histórico detalhado MAX GYM (SharedPreferences - limpa quarentena se houver e faz upsert idempotente por id)
                 GymHistoryRepository.init(appContext)
-                payload.gymSessions.forEach { gymSession ->
-                    GymHistoryRepository.saveSession(appContext, gymSession)
+                if (payload.gymSessions.isNotEmpty() || GymHistoryRepository.isCorruptedLockActive.value) {
+                    GymHistoryRepository.restoreFromBackup(appContext, payload.gymSessions)
                 }
-            }
 
-            // 5. Bioimpedância (SharedPreferences - merge idempotente por id sem apagar registros existentes)
-            if (payload.bioimpedanceRecords.isNotEmpty()) {
-                val activeProfile = payload.userProfile ?: db.userDao().getUserProfileSync()
-                val existingById = BodyRecompEngine.loadRecords(appContext, activeProfile)
-                    .associateBy { it.id }
-                    .toMutableMap()
-                payload.bioimpedanceRecords.forEach { rec ->
-                    existingById[rec.id] = rec
+                // 5. Bioimpedância (SharedPreferences - merge idempotente por id sem apagar registros existentes)
+                if (payload.bioimpedanceRecords.isNotEmpty()) {
+                    val activeProfile = payload.userProfile ?: db.userDao().getUserProfileSync()
+                    val existingById = BodyRecompEngine.loadRecords(appContext, activeProfile)
+                        .associateBy { it.id }
+                        .toMutableMap()
+                    payload.bioimpedanceRecords.forEach { rec ->
+                        existingById[rec.id] = rec
+                    }
+                    BodyRecompEngine.saveRecords(
+                        appContext,
+                        existingById.values.sortedBy { it.timestampMillis }
+                    )
                 }
-                BodyRecompEngine.saveRecords(
-                    appContext,
-                    existingById.values.sortedBy { it.timestampMillis }
-                )
-            }
 
-            // 6. Provas futuras (SharedPreferences - merge idempotente por id)
-            if (payload.upcomingRaces.isNotEmpty()) {
+                // 6. Provas futuras (SharedPreferences - merge idempotente por id)
                 val mainPrefs = appContext.getSharedPreferences(MAX_PERFORMANCE_PREFS, Context.MODE_PRIVATE)
-                val existingRaces = runCatching {
-                    mainPrefs.getString(KEY_UPCOMING_RACES_JSON, null).toUpcomingRaceEvents()
-                }.getOrDefault(emptyList())
-                val mergedRacesById = existingRaces.associateBy { it.id }.toMutableMap()
-                payload.upcomingRaces.forEach { race ->
-                    mergedRacesById[race.id] = race
+                if (payload.upcomingRaces.isNotEmpty()) {
+                    val existingRaces = runCatching {
+                        mainPrefs.getString(KEY_UPCOMING_RACES_JSON, null).toUpcomingRaceEvents()
+                    }.getOrDefault(emptyList())
+                    val mergedRacesById = existingRaces.associateBy { it.id }.toMutableMap()
+                    payload.upcomingRaces.forEach { race ->
+                        mergedRacesById[race.id] = race
+                    }
+                    val mergedSorted = mergedRacesById.values.sortedBy { it.raceDateMillis }
+                    mainPrefs.edit()
+                        .putString(KEY_UPCOMING_RACES_JSON, mergedSorted.toUpcomingRacesJson())
+                        .apply()
+                    upcomingRacesRestored = true
                 }
-                val mergedSorted = mergedRacesById.values.sortedBy { it.raceDateMillis }
-                mainPrefs.edit()
-                    .putString(KEY_UPCOMING_RACES_JSON, mergedSorted.toUpcomingRacesJson())
-                    .apply()
-                withContext(Dispatchers.Main) {
-                    onUpcomingRacesRestored()
-                }
-            }
 
-            summarize(payload)
+                // 7. Tênis de corrida (SharedPreferences - merge idempotente por id sem re-semear mocks)
+                val hasLocalShoesJson = mainPrefs.contains(KEY_RUNNING_SHOES_JSON)
+                val existingShoes = runCatching {
+                    val rawShoes = mainPrefs.getString(KEY_RUNNING_SHOES_JSON, null)
+                    if (rawShoes.isNullOrBlank()) emptyList() else (runningShoesAdapter.fromJson(rawShoes) ?: emptyList())
+                }.getOrDefault(emptyList())
+
+                if (payload.runningShoes.isNotEmpty()) {
+                    val mergedShoesById = LinkedHashMap<String, RunningShoe>()
+                    existingShoes.forEach { mergedShoesById[it.id] = it }
+                    payload.runningShoes.forEach { mergedShoesById[it.id] = it }
+                    mainPrefs.edit()
+                        .putBoolean(KEY_RUNNING_SHOES_INITIALIZED, true)
+                        .putString(KEY_RUNNING_SHOES_JSON, runningShoesAdapter.toJson(mergedShoesById.values.toList()))
+                        .apply()
+                } else if (!hasLocalShoesJson) {
+                    mainPrefs.edit()
+                        .putBoolean(KEY_RUNNING_SHOES_INITIALIZED, true)
+                        .putString(KEY_RUNNING_SHOES_JSON, "[]")
+                        .apply()
+                } else if (!mainPrefs.getBoolean(KEY_RUNNING_SHOES_INITIALIZED, false)) {
+                    mainPrefs.edit()
+                        .putBoolean(KEY_RUNNING_SHOES_INITIALIZED, true)
+                        .apply()
+                }
+
+                summarize(payload)
+            }
         }
+        if (result.isSuccess) {
+            if (upcomingRacesRestored) {
+                onUpcomingRacesRestored()
+            }
+            onRunningShoesRestored()
+        }
+        return result
     }
 }

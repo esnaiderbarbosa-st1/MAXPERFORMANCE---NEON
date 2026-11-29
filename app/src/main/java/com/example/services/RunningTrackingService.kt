@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
@@ -50,10 +51,39 @@ class RunningTrackingService : Service() {
         const val ACTION_STOP = "ACTION_STOP_TRACKING"
         const val ACTION_STOP_SERVICE = "ACTION_STOP_SERVICE"
         const val EXTRA_SESSION_ID = "EXTRA_SESSION_ID"
+        const val START_PENDING_WINDOW_MS = 5_000L
 
         @Volatile
         var isServiceRunning: Boolean = false
             private set
+
+        @Volatile
+        var startPending: Boolean = false
+            private set
+
+        @Volatile
+        var startPendingSinceElapsedMs: Long = 0L
+            private set
+
+        fun markStartPending(nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
+            startPending = true
+            startPendingSinceElapsedMs = nowElapsedMs
+        }
+
+        fun clearStartPending() {
+            startPending = false
+            startPendingSinceElapsedMs = 0L
+        }
+
+        fun isStartPendingActive(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean {
+            if (!startPending) return false
+            val elapsed = nowElapsedMs - startPendingSinceElapsedMs
+            if (elapsed < 0L || elapsed > START_PENDING_WINDOW_MS) {
+                clearStartPending()
+                return false
+            }
+            return true
+        }
 
         private val _userRequestedStopFromNotification = MutableStateFlow(false)
         val userRequestedStopFromNotification: StateFlow<Boolean> = _userRequestedStopFromNotification.asStateFlow()
@@ -65,9 +95,10 @@ class RunningTrackingService : Service() {
         fun getBlockUnintendedWalkMap(): Map<Int, Int> = RunTracker.getBlockUnintendedWalkMap()
 
         /**
-         * Encerra imediatamente o RunningTrackingService, o RunTracker e remove a notificação (2001).
+         * Encerra imediatamente o RunningTrackingService, o RunTracker e remove a notificacao (2001).
          */
         fun stopServiceAndClearNotification(context: Context) {
+            clearStartPending()
             isServiceRunning = false
             runCatching { RunTracker.stop() }
             runCatching {
@@ -103,12 +134,16 @@ class RunningTrackingService : Service() {
             if (intent?.action == ACTION_STOP_SERVICE) {
                 _userRequestedStopFromNotification.value = true
             }
+            clearStartPending()
             stopTrackingAndSelf()
             return START_NOT_STICKY
         }
 
+        // Servico promovido a Foreground com sucesso: limpa flag transitoria de inicializacao
+        clearStartPending()
         _userRequestedStopFromNotification.value = false
         acquireRunningWakeLock(4 * 60 * 60 * 1000L) // 4 horas PARTIAL_WAKE_LOCK para manter CPU ativa com tela apagada
+        RunTracker.startSessionClock(forceReset = false)
 
         val hasLocationPerm = RunTracker.hasLocationPermission(this)
 
@@ -146,7 +181,9 @@ class RunningTrackingService : Service() {
                 runningWakeLock = pm.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK,
                     "WorkoutApp:RunningGpsLock"
-                )
+                ).apply {
+                    setReferenceCounted(false)
+                }
             }
             if (runningWakeLock?.isHeld == false) {
                 runningWakeLock?.acquire(timeoutMs)
@@ -295,6 +332,7 @@ class RunningTrackingService : Service() {
     }
 
     private fun stopTrackingAndSelf() {
+        clearStartPending()
         isServiceRunning = false
         stateCollectJob?.cancel()
         stateCollectJob = null
@@ -315,6 +353,7 @@ class RunningTrackingService : Service() {
     }
 
     override fun onDestroy() {
+        clearStartPending()
         isServiceRunning = false
         stateCollectJob?.cancel()
         stateCollectJob = null

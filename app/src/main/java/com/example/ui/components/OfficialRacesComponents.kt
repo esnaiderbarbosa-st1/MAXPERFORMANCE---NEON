@@ -2475,8 +2475,11 @@ fun SaveOfficialRaceDialog(
     var maxCadenceInput by remember(seedRecord) {
         mutableStateOf((seedRecord?.maxCadenceSpm?.takeIf { it > 0 } ?: 172).toString())
     }
-    var shoeUsedInput by remember(seedRecord) {
-        mutableStateOf(seedRecord?.shoeUsed ?: "Olympikus Corre 4 (42 BR)")
+    var shoeUsedInput by remember(seedRecord, availableShoes) {
+        val defaultShoe = availableShoes.firstOrNull { it.isDefault && !it.isRetired }?.fullDisplayName()
+            ?: availableShoes.firstOrNull { !it.isRetired }?.fullDisplayName()
+            ?: ""
+        mutableStateOf(seedRecord?.shoeUsed ?: defaultShoe)
     }
     var placementNotesInput by remember(seedRecord) {
         mutableStateOf(seedRecord?.placementNotes ?: "")
@@ -2498,17 +2501,11 @@ fun SaveOfficialRaceDialog(
     )
 
     val shoeQuickOptions = remember(availableShoes) {
-        val core = mutableListOf(
-            "Asics Novablast 5 (43 BR)",
-            "Olympikus Corre 4 (42 BR)"
-        )
-        availableShoes.filter { !it.isRetired }.forEach { s ->
-            val display = s.fullDisplayName()
-            if (core.none { it.contains(s.name, ignoreCase = true) }) {
-                core.add(display)
-            }
-        }
-        core
+        availableShoes
+            .filter { !it.isRetired }
+            .map { it.fullDisplayName() }
+            .filter { it.isNotBlank() }
+            .distinct()
     }
 
     AlertDialog(
@@ -3033,7 +3030,7 @@ fun SaveOfficialRaceDialog(
                             maxHeartRate = maxHr,
                             avgCadenceSpm = avgCad,
                             maxCadenceSpm = maxCad,
-                            shoeUsed = shoeUsedInput.trim().ifBlank { "Olympikus Corre 4 (42 BR)" },
+                            shoeUsed = shoeUsedInput.trim(),
                             placementNotes = placementNotesInput.trim()
                         )
                         onSave(finalRecord)
@@ -3434,9 +3431,9 @@ fun AddUpcomingRaceDialog(
         mutableStateOf(initialRace?.targetPace ?: "5'10\"/km")
     }
     var plannedShoeInput by remember(initialRace, availableShoes) {
-        val fallback = availableShoes.firstOrNull { it.isDefault }?.fullDisplayName()
-            ?: availableShoes.firstOrNull()?.fullDisplayName()
-            ?: "Olympikus Corre 4 (42 BR)"
+        val fallback = availableShoes.firstOrNull { it.isDefault && !it.isRetired }?.fullDisplayName()
+            ?: availableShoes.firstOrNull { !it.isRetired }?.fullDisplayName()
+            ?: ""
         mutableStateOf(initialRace?.plannedShoe ?: fallback)
     }
     var dateInput by remember(initialRace) {
@@ -3659,7 +3656,7 @@ fun AddUpcomingRaceDialog(
                             raceDateMillis = parsedMillis,
                             distanceCategory = selectedCategory,
                             targetPace = targetPaceInput.trim().ifBlank { "5'10\"/km" },
-                            plannedShoe = plannedShoeInput.trim().ifBlank { "Olympikus Corre 4 (42 BR)" },
+                            plannedShoe = plannedShoeInput.trim(),
                             notes = notesInput.trim(),
                             notifyOneWeekBefore = notify7Days,
                             notifyOneDayBefore = notify1Day

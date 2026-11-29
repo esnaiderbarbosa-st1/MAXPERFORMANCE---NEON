@@ -348,7 +348,9 @@ data class WorkoutSet(
     val completed: Boolean = false,
     val rpe: String = "",
     val baseWeight: Float? = null,
-    val setType: SetType = SetType.STANDARD
+    val setType: SetType = SetType.STANDARD,
+    val targetRepRange: String? = null,
+    val durationSeconds: Int? = null
 ) {
     val setId: SetId get() = SetId(id)
     val rpeRangeVal: RpeRange get() = RpeRange.parse(rpe)
@@ -369,7 +371,13 @@ data class WorkoutExercise(
     val executionType: String = "REPS", // REPS, TEMPO, etc.
     var blockType: String = "Principal", // Aquecimento, Principal, Acessórios, Cardio, Alongamento
     val illustrationId: String? = null,
-    val notes: String = ""
+    val notes: String = "",
+    val repRange: String? = null,
+    val minReps: Int? = null,
+    val maxReps: Int? = null,
+    val targetDurationSeconds: Int? = null,
+    val alternatives: String? = null,
+    val tip: String? = null
 ) {
     val progression: ProgressionType get() = ProgressionType.fromString(progressionType)
     val categoryMuscleGroup: MuscleGroup get() = MuscleGroup.fromString(category)

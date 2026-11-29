@@ -21,9 +21,10 @@ data class ProtocolExercise(
     val name: String,
     val alternatives: String? = null, // Ex: "ou hack squat"
     val sets: Int,
-    val reps: String, // Ex: "8-12" ou "10-15"
+    val reps: String, // Ex: "8-12", "10-15", "45s", "30-45s", "1 min"
     val tip: String, // Dica de execução
-    val muscleGroup: String // "Quadríceps", "Peito", etc.
+    val muscleGroup: String, // "Quadríceps", "Peito", etc.
+    val restTimeSeconds: Int? = null // Descanso prescrito pelo protocolo em segundos
 )
 
 /**

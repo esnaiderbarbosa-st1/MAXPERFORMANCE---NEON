@@ -129,20 +129,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadPersistedRunningShoes(): List<com.example.data.model.RunningShoe> {
         return try {
-            val defaultList = listOf(
-                com.example.data.model.RunningShoe(id = "shoe_corre_4", name = "Corre 4", brand = "Olympikus", initialDistanceKm = 0f, totalDistanceKm = 0f, maxDistanceKm = 600f, isDefault = true),
-                com.example.data.model.RunningShoe(id = "shoe_pegasus_40", name = "Pegasus 40", brand = "Nike", initialDistanceKm = 0f, totalDistanceKm = 0f, maxDistanceKm = 700f, isDefault = false),
-                com.example.data.model.RunningShoe(id = "shoe_on_cloud", name = "Cloudmonster", brand = "On", initialDistanceKm = 0f, totalDistanceKm = 0f, maxDistanceKm = 600f, isDefault = false)
-            )
-            val isInitialized = sharedPrefs.getBoolean("running_shoes_initialized", false)
-            if (!isInitialized) {
-                savePersistedRunningShoes(defaultList)
-                defaultList
-            } else {
+            if (sharedPrefs.contains("running_shoes_json")) {
+                if (!sharedPrefs.getBoolean("running_shoes_initialized", false)) {
+                    sharedPrefs.edit().putBoolean("running_shoes_initialized", true).apply()
+                }
                 val json = sharedPrefs.getString("running_shoes_json", "[]") ?: "[]"
                 val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.data.model.RunningShoe::class.java)
                 val adapter = com.example.utils.JsonUtils.moshi.adapter<List<com.example.data.model.RunningShoe>>(type)
                 adapter.fromJson(json) ?: emptyList()
+            } else {
+                savePersistedRunningShoes(emptyList())
+                emptyList()
             }
         } catch (e: Exception) {
             com.example.utils.CrashLog.record(e, "MainViewModel.loadPersistedRunningShoes")
@@ -152,6 +149,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _runningShoes = MutableStateFlow<List<com.example.data.model.RunningShoe>>(loadPersistedRunningShoes())
     val runningShoes: StateFlow<List<com.example.data.model.RunningShoe>> = _runningShoes.asStateFlow()
+
+    fun reloadRunningShoesFromPrefs() {
+        _runningShoes.value = loadPersistedRunningShoes()
+        recalculateAndPersistShoeMileage()
+    }
 
     private val officialRacesVaultPrefs = application.getSharedPreferences("official_races_vault_prefs", Context.MODE_PRIVATE)
     private val _officialRaces = MutableStateFlow<List<com.example.data.model.OfficialRaceRecord>>(loadPersistedOfficialRaces())
@@ -2162,7 +2164,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     val originalExercises = prepTrace.measureStep({ prepTrace.hydrationNanos = it }) {
                         list.map { ex ->
-                            val savedRest = getSavedRestTimeForExercise(ex.name, defaultRest)
+                            val savedRest = getSavedRestTimeForExercise(
+                                ex.name,
+                                if (ex.restTimeSeconds > 0) ex.restTimeSeconds else defaultRest
+                            )
                             val gymConfig = gymConfigsMap[ex.name]
                             val targetRepsForEx = ex.sets.firstOrNull()?.reps?.takeIf { it > 0 } ?: 10
 
@@ -3475,7 +3480,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AudioSynth.playTickSound()
     }
 
-    fun finishActiveWorkout(isEarly: Boolean = false, autoCompleteIfEmpty: Boolean = true) {
+    fun finishActiveWorkout(isEarly: Boolean = false, autoCompleteIfEmpty: Boolean = false) {
         viewModelScope.launch {
             try {
                 val workout = activeWorkout.value ?: return@launch

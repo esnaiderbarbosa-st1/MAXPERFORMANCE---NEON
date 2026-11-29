@@ -944,8 +944,8 @@ object SessionReportBitmapGenerator {
         // ========================================================
         // BLOCO F: EXIBIÇÃO DE EQUIPAMENTO (TÊNIS UTILIZADO + KM ACUMULADO DA GARAGEM)
         // ========================================================
-        val rawShoeName = session.shoeName?.ifBlank { null } ?: "Olympikus Corre 4"
-        val matchedShoe = runningShoes.firstOrNull { shoe ->
+        val rawShoeName = session.shoeName?.trim()?.ifBlank { null }
+        val matchedShoe = if (rawShoeName == null) null else runningShoes.firstOrNull { shoe ->
             shoe.id.equals(rawShoeName, ignoreCase = true) ||
             shoe.name.equals(rawShoeName, ignoreCase = true) ||
             shoe.fullDisplayName().equals(rawShoeName, ignoreCase = true) ||
@@ -954,7 +954,7 @@ object SessionReportBitmapGenerator {
         val shoeDisplayLine = if (matchedShoe != null) {
             String.format(Locale.US, "%s  •  %.1f / %.0f km acumulados", matchedShoe.fullDisplayName(), matchedShoe.totalDistanceKm, matchedShoe.maxDistanceKm)
         } else {
-            rawShoeName
+            rawShoeName ?: "Não informado"
         }
 
         val shoeCardRect = RectF(marginX, currentY, marginX + contentWidth, currentY + 110f)

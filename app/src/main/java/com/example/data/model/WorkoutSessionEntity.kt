@@ -28,7 +28,15 @@ enum class WorkoutSessionStatus(val rawValue: String) {
                 "CONCLUIDO", "CONCLUÍDO" -> CONCLUIDO
                 "DESCARTADO" -> DESCARTADO
                 "NAO_REALIZADO", "NÃO_REALIZADO" -> NAO_REALIZADO
-                else -> ATIVO
+                else -> {
+                    runCatching {
+                        android.util.Log.w(
+                            "WorkoutSessionStatus",
+                            "Status de sessao desconhecido ou corrompido: '$value'. Aplicando fallback seguro DESCARTADO."
+                        )
+                    }
+                    DESCARTADO
+                }
             }
         }
     }

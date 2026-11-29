@@ -309,9 +309,9 @@ class MainActivity : ComponentActivity() {
         }
 
         /**
-         * Sanity Check Anti-Notificação Zumbi:
-         * Caso o app esteja aberto (ou na tela de resumo pós-treino) sem uma sessão de musculação
-         * ou corrida efetivamente em execução, encerra qualquer serviço órfão e remove as notificações.
+         * Sanity Check Anti-Notificacao Zumbi:
+         * Caso o app esteja aberto (ou na tela de resumo pos-treino) sem uma sessao de musculacao
+         * ou corrida efetivamente em execucao (ou iniciando), encerra servicos orfaos e remove notificacoes.
          */
         fun cancelOrphanNotifications(
             context: android.content.Context,
@@ -319,13 +319,15 @@ class MainActivity : ComponentActivity() {
             isRunningActive: Boolean
         ) {
             runCatching {
+                val runningProtected = isRunningActive ||
+                    com.example.services.RunningTrackingService.isStartPendingActive()
                 if (!isWorkoutActive) {
                     com.example.services.WorkoutForegroundService.stopServiceAndClearNotifications(context)
                 }
-                if (!isRunningActive) {
+                if (!runningProtected) {
                     com.example.services.RunningTrackingService.stopServiceAndClearNotification(context)
                 }
-                if (!isWorkoutActive && !isRunningActive) {
+                if (!isWorkoutActive && !runningProtected) {
                     val nm = context.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
                     nm?.cancel(com.example.services.WorkoutForegroundService.NOTIFICATION_ID)
                     nm?.cancel(com.example.services.WorkoutForegroundService.REST_ALERT_NOTIFICATION_ID)
@@ -333,16 +335,39 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        /**
+         * Permite recuperacao automatica de foco (Pulso Travado / Anti-Camera) SOMENTE quando
+         * a tela estiver acesa (isInteractive) E o aparelho estiver desbloqueado (!isKeyguardLocked).
+         */
+        fun shouldAllowWristGuardFocusRecovery(
+            context: android.content.Context,
+            runningActive: Boolean = isRunningSessionActive,
+            wristGuardEnabled: Boolean = isWristGuardEnabled,
+            appInForeground: Boolean = isAppInForeground,
+            withinIntentionalNav: Boolean = isWithinIntentionalExternalNav(),
+            requireNotInForeground: Boolean = true
+        ): Boolean {
+            if (!runningActive || !wristGuardEnabled || withinIntentionalNav) return false
+            if (requireNotInForeground && appInForeground) return false
+            val powerManager = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            val isInteractive = runCatching { powerManager?.isInteractive ?: true }.getOrDefault(true)
+            if (!isInteractive) return false
+            val keyguardManager = context.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            val isLocked = runCatching { keyguardManager?.isKeyguardLocked ?: false }.getOrDefault(false)
+            if (isLocked) return false
+            return true
+        }
     }
 
     private var lastHardwareKeyInterceptMs: Long = 0L
     private val wristGuardHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val wristGuardRestoreRunnable = Runnable {
         runCatching {
-            if (isRunningSessionActive &&
-                isWristGuardEnabled &&
-                !isAppInForeground &&
-                !isWithinIntentionalExternalNav() &&
+            if (shouldAllowWristGuardFocusRecovery(
+                    context = applicationContext,
+                    requireNotInForeground = true
+                ) &&
                 !isFinishing &&
                 !isDestroyed
             ) {
@@ -397,7 +422,9 @@ class MainActivity : ComponentActivity() {
         cancelOrphanNotifications(
             context = this,
             isWorkoutActive = viewModel.isGymWorkoutActivelyRunning(),
-            isRunningActive = isRunningSessionActive || viewModel.isRunningHudActive.value
+            isRunningActive = isRunningSessionActive ||
+                viewModel.isRunningHudActive.value ||
+                com.example.services.RunningTrackingService.isStartPendingActive()
         )
         if (viewModel.isInitialSessionRecoveryDone.value && !viewModel.isSessionRecoveryCompleted()) {
             viewModel.checkActiveSessions()
@@ -427,14 +454,17 @@ class MainActivity : ComponentActivity() {
 
     private fun scheduleWristGuardFocusRecoveryIfNeeded() {
         runCatching {
-            if (isRunningSessionActive &&
-                isWristGuardEnabled &&
-                !isWithinIntentionalExternalNav() &&
+            if (shouldAllowWristGuardFocusRecovery(
+                    context = applicationContext,
+                    requireNotInForeground = false
+                ) &&
                 !isChangingConfigurations &&
                 !isFinishing
             ) {
                 wristGuardHandler.removeCallbacks(wristGuardRestoreRunnable)
                 wristGuardHandler.postDelayed(wristGuardRestoreRunnable, 450L)
+            } else {
+                wristGuardHandler.removeCallbacks(wristGuardRestoreRunnable)
             }
         }
     }
@@ -463,16 +493,12 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
 
-        // Blindagem Anti-Crash ao Reabrir: limpa arquivos de diagnóstico antigos e estados semi-abertos
-        // sem nunca bloquear o atleta na tela de CrashReportActivity ao abrir o app.
+        // Preserva last_crash.txt para diagnostico com rotacao por tamanho (~100 KB) e idade (7 dias)
         try {
-            val crashFile = java.io.File(filesDir, "last_crash.txt")
-            if (crashFile.exists()) {
-                val content = runCatching { crashFile.readText() }.getOrDefault("")
-                if (content.isNotBlank()) {
-                    android.util.Log.w("MAX_CRASH_RECOVERY", "Recovered from previous exception:\n$content")
-                }
-                runCatching { crashFile.delete() }
+            com.example.utils.CrashLog.maintainCrashLog(this)
+            val crashFile = com.example.utils.CrashLog.getCrashLogFile(this)
+            if (crashFile.exists() && crashFile.length() > 0L) {
+                android.util.Log.w("MAX_CRASH_RECOVERY", "Crash log preservado para diagnostico (${crashFile.length()} bytes)")
             }
         } catch (_: Exception) {}
         
@@ -568,7 +594,8 @@ class MainActivity : ComponentActivity() {
                                             val result = AppBackupManager.importBackupFromUri(
                                                 context = setupContext,
                                                 uri = uri,
-                                                onUpcomingRacesRestored = { viewModel.reloadUpcomingRacesFromPrefs() }
+                                                onUpcomingRacesRestored = { viewModel.reloadUpcomingRacesFromPrefs() },
+                                                onRunningShoesRestored = { viewModel.reloadRunningShoesFromPrefs() }
                                             )
                                             isRestoringBackup = false
                                             result.onSuccess { summary ->
@@ -780,7 +807,9 @@ class MainActivity : ComponentActivity() {
                             activeWorkoutState != null &&
                             workoutFlowState == com.example.ui.viewmodel.WorkoutFlowState.Running &&
                             !isPreSessionActive
-                        val runRunningNow = isRunningHudActive || isRunningSessionActive
+                        val runRunningNow = isRunningHudActive ||
+                            isRunningSessionActive ||
+                            com.example.services.RunningTrackingService.isStartPendingActive()
                         if (!gymRunningNow || !runRunningNow) {
                             cancelOrphanNotifications(
                                 context = context,

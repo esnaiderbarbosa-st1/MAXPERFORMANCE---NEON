@@ -128,7 +128,8 @@ fun AppSettingsScreen(
             val result = AppBackupManager.importBackupFromUri(
                 context = context,
                 uri = uri,
-                onUpcomingRacesRestored = { viewModel.reloadUpcomingRacesFromPrefs() }
+                onUpcomingRacesRestored = { viewModel.reloadUpcomingRacesFromPrefs() },
+                onRunningShoesRestored = { viewModel.reloadRunningShoesFromPrefs() }
             )
             isBackupBusy = false
             result.onSuccess { summary ->

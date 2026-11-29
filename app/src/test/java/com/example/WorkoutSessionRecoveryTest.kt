@@ -568,7 +568,7 @@ class WorkoutSessionRecoveryTest {
     // -------------------------------------------------------------------------
     @Test
     fun scenario07_normalFinishFollowedByFreshStartup_sessionNeverReappears() = runBlocking {
-        val exercises = sampleExercises(firstSetCompleted = true, firstWeight = 80f, firstReps = 10, firstRpe = "8")
+        val exercises = sampleExercises(firstSetCompleted = false, firstWeight = 80f, firstReps = 10, firstRpe = "8")
         val workout = sampleWorkout(id = "w_finish_07", name = "Treino Conclusão Limpa", exercises = exercises)
 
         val (vm1, store1) = createMainViewModel()

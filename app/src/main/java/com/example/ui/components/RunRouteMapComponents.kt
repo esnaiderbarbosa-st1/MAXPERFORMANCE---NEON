@@ -1149,7 +1149,7 @@ fun RecoverCompletedWorkoutDialog(
     initialWeek: Int,
     initialDay: Int,
     baselinePaceMinPerKm: Float? = null,
-    defaultShoeName: String = "Olympikus Corre 4",
+    defaultShoeName: String = "",
     onDismiss: () -> Unit,
     onConfirmRegister: (
         weekNumber: Int,

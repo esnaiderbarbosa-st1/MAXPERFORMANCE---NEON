@@ -89,7 +89,7 @@ object HybridLoadCoachEngine {
             raceDateMillis = cal.timeInMillis,
             distanceCategory = "TAF",
             targetPace = "5'00\"/km",
-            plannedShoe = "Olympikus Corre 4",
+            plannedShoe = "",
             notes = "Meta oficial TAF: 2.400m em até 12:00 (Pace 5'00\"/km). Toque em editar caso sua bateria seja dia 23/11.",
             notifyOneWeekBefore = true,
             notifyOneDayBefore = true

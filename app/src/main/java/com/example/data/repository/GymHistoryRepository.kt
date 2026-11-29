@@ -400,6 +400,52 @@ object GymHistoryRepository {
             ?.apply()
     }
 
+    /**
+     * Restauracao explicita a partir de backup valido (.json).
+     * Limpa eventual estado de quarentena de JSON corrompido antes de aplicar as sessoes restauradas
+     * com merge idempotente por ID.
+     */
+    fun restoreFromBackup(context: Context, restoredSessions: List<GymWorkoutSession>): Int {
+        init(context)
+        val p = prefs ?: return 0
+        val wasQuarantined = _isCorruptedLockActive.value ||
+            p.contains(KEY_CORRUPTED_RAW_JSON) ||
+            p.contains(KEY_CORRUPTED_TIMESTAMP)
+        if (wasQuarantined) {
+            android.util.Log.w(
+                TAG,
+                "Quarentena de JSON corrompido limpa por restauracao explicita de backup (${restoredSessions.size} sessao(oes))."
+            )
+            _isCorruptedLockActive.value = false
+        }
+
+        val mergedById = linkedMapOf<String, GymWorkoutSession>()
+        if (!wasQuarantined) {
+            _sessions.value.forEach { existing ->
+                mergedById[existing.id] = existing
+            }
+        }
+        restoredSessions.forEach { restored ->
+            mergedById[restored.id] = restored
+        }
+
+        val sorted = mergedById.values.sortedByDescending { it.date }
+        _sessions.value = sorted
+
+        val arr = JSONArray()
+        sorted.forEach { session -> arr.put(session.toJson()) }
+        p.edit()
+            .putString(KEY_SESSIONS_JSON, arr.toString())
+            .putBoolean(KEY_SEEDS_INITIALIZED, true)
+            .putBoolean(KEY_SEED_2026_10_30_APPLIED, true)
+            .putBoolean(KEY_SEED_2026_10_31_APPLIED, true)
+            .remove(KEY_CORRUPTED_RAW_JSON)
+            .remove(KEY_CORRUPTED_TIMESTAMP)
+            .apply()
+
+        return restoredSessions.size
+    }
+
     private fun persistToDisk() {
         if (_isCorruptedLockActive.value) return
         val arr = JSONArray()

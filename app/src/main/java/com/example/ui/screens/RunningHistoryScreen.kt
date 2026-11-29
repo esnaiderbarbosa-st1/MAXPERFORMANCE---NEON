@@ -1087,7 +1087,7 @@ fun RunningHistoryScreen(viewModel: MainViewModel) {
         val defaultShoeForRecover = remember(runningShoes) {
             val activeShoe = runningShoes.firstOrNull { it.isDefault && !it.isRetired }
                 ?: runningShoes.firstOrNull { !it.isRetired }
-            activeShoe?.let { "${it.brand} ${it.name}" } ?: "Olympikus Corre 4"
+            activeShoe?.fullDisplayName() ?: ""
         }
         com.example.ui.components.RecoverCompletedWorkoutDialog(
             programId = selectedProgId,
@@ -1115,7 +1115,7 @@ fun RunningHistoryScreen(viewModel: MainViewModel) {
                     environment = env,
                     painResponse = null,
                     isGentleMode = false,
-                    shoeName = shoe
+                    shoeName = shoe.trim().ifBlank { null }
                 )
                 viewModel.saveRunningSession(recoveredSession)
                 com.example.services.RunTracker.persistSessionDirectlyToDb(context, recoveredSession)

@@ -23,7 +23,7 @@ object ExerciseHistoryRepository {
     private const val TAG = "ExerciseHistoryRepo"
 
     @Volatile
-    private var cachedHistoryRef: List<WorkoutHistoryEntry>? = null
+    private var cachedHistorySnapshot: List<WorkoutHistoryEntry>? = null
     @Volatile
     private var cachedParsedHistory: List<Pair<WorkoutHistoryEntry, List<WorkoutExercise>>> = emptyList()
     private val sessionIndexCache = java.util.concurrent.ConcurrentHashMap<String, List<Pair<WorkoutHistoryEntry, WorkoutExercise>>>()
@@ -56,33 +56,57 @@ object ExerciseHistoryRepository {
     }
 
     fun clearCache() {
-        cachedHistoryRef = null
-        cachedParsedHistory = emptyList()
-        sessionIndexCache.clear()
+        synchronized(this) {
+            cachedHistorySnapshot = null
+            cachedParsedHistory = emptyList()
+            sessionIndexCache.clear()
+        }
+    }
+
+    private fun isValidCompletedHistoryEntry(
+        entry: WorkoutHistoryEntry,
+        exercises: List<WorkoutExercise>
+    ): Boolean {
+        if (entry.exercisesCompletedCount <= 0) return false
+        if (entry.durationSeconds < 0L) return false
+        if (exercises.isEmpty()) return false
+        return exercises.any { ex -> ex.sets.any { s -> s.completed } }
     }
 
     private fun ensureHistoryParsed(history: List<WorkoutHistoryEntry>): List<Pair<WorkoutHistoryEntry, List<WorkoutExercise>>> {
-        val currentRef = cachedHistoryRef
-        if (currentRef === history && cachedParsedHistory.isNotEmpty()) {
+        val inputSnapshot = history.toList()
+        if (inputSnapshot.isEmpty()) {
+            if (cachedHistorySnapshot != null || cachedParsedHistory.isNotEmpty() || sessionIndexCache.isNotEmpty()) {
+                clearCache()
+            }
+            return emptyList()
+        }
+        val currentSnapshot = cachedHistorySnapshot
+        if (currentSnapshot != null && currentSnapshot == inputSnapshot) {
             return cachedParsedHistory
         }
         synchronized(this) {
-            if (cachedHistoryRef === history && cachedParsedHistory.isNotEmpty()) {
+            val lockedSnapshot = cachedHistorySnapshot
+            if (lockedSnapshot != null && lockedSnapshot == inputSnapshot) {
                 return cachedParsedHistory
             }
-            val parsed = history
-                .filter { entry -> entry.exercisesCompletedCount > 0 || entry.totalWeight > 0f }
+            val parsed = inputSnapshot
+                .filter { entry -> entry.exercisesCompletedCount > 0 && entry.durationSeconds >= 0L }
                 .sortedByDescending { it.date }
-                .map { entry ->
+                .mapNotNull { entry ->
                     val exercises = try {
                         JsonUtils.parseWorkoutExercises(entry.exercisesJson)
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         emptyList()
                     }
-                    Pair(entry, exercises)
+                    if (isValidCompletedHistoryEntry(entry, exercises)) {
+                        Pair(entry, exercises)
+                    } else {
+                        null
+                    }
                 }
             cachedParsedHistory = parsed
-            cachedHistoryRef = history
+            cachedHistorySnapshot = inputSnapshot
             sessionIndexCache.clear()
             return parsed
         }
@@ -97,7 +121,8 @@ object ExerciseHistoryRepository {
         exerciseNameOrId: String,
         maxSessions: Int = 8
     ): List<Pair<WorkoutHistoryEntry, WorkoutExercise>> {
-        if (history.isEmpty() || exerciseNameOrId.isBlank()) return emptyList()
+        val parsedHistory = ensureHistoryParsed(history)
+        if (parsedHistory.isEmpty() || exerciseNameOrId.isBlank()) return emptyList()
 
         fun stripEquipmentVariations(str: String): String {
             return str.trim().lowercase()
@@ -109,7 +134,6 @@ object ExerciseHistoryRepository {
         val searchNormalized = stripEquipmentVariations(exerciseNameOrId)
         val cacheKey = "$exerciseNameOrId|$searchNormalized"
 
-        ensureHistoryParsed(history)
         sessionIndexCache[cacheKey]?.let { cached ->
             return cached.take(maxSessions)
         }
@@ -135,7 +159,6 @@ object ExerciseHistoryRepository {
             return (aIsPlateLoaded && bIsCable) || (bIsPlateLoaded && aIsCable)
         }
 
-        val parsedHistory = cachedParsedHistory
         val result = parsedHistory.mapNotNull { (entry, exercises) ->
             val matchEx = exercises.find { ex ->
                 if (hasEquipmentTypeConflict(exerciseNameOrId, ex.name)) return@find false
@@ -243,6 +266,7 @@ object ExerciseHistoryRepository {
                 .replace("na máquina", "").replace("na maquina", "")
                 .replace("máquina", "").replace("maquina", "").trim()
             GymHistoryRepository.sessions.value
+                .filter { gs -> gs.completedSets > 0 && gs.exercises.any { ex -> ex.sets.any { it.completed } } }
                 .sortedByDescending { it.date }
                 .firstNotNullOfOrNull { gs ->
                     val matchedEx = gs.exercises.firstOrNull { ex ->

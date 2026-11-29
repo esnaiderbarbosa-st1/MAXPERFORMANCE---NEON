@@ -1063,16 +1063,12 @@ fun RunningSummaryDialog(
     var customShoeName by remember { mutableStateOf("") }
     
     val defaultShoesList = remember(availableShoes) {
-        if (availableShoes.isNotEmpty()) {
-            availableShoes.filter { !it.isRetired }.map { "${it.brand} ${it.name}" }
-        } else {
-            listOf("Olympikus Corre 4", "Nike Pegasus 40", "On Cloudmonster")
-        }
+        availableShoes.filter { !it.isRetired }.map { it.fullDisplayName() }
     }
-    
-    var selectedShoeName by remember {
+
+    var selectedShoeName by remember(availableShoes) {
         mutableStateOf(
-            selectedShoe?.let { "${it.brand} ${it.name}" } ?: defaultShoesList.firstOrNull() ?: "Olympikus Corre 4"
+            selectedShoe?.fullDisplayName() ?: defaultShoesList.firstOrNull() ?: ""
         )
     }
 
@@ -1661,43 +1657,51 @@ fun RunningSummaryDialog(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = selectedShoeName,
-                            color = RunColors.brandText,
+                            text = selectedShoeName.ifBlank { "Não definido" },
+                            color = if (selectedShoeName.isBlank()) RunColors.textSecondary else RunColors.brandText,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
-                    // Chips de Seleção de Tênis com FlowRow adaptativo e alvos de toque >= 48.dp
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        defaultShoesList.take(3).forEach { shoeLabel ->
-                            val isSelected = selectedShoeName.equals(shoeLabel, ignoreCase = true) && !showCustomShoeInput
-                            OutlinedButton(
-                                onClick = {
-                                    selectedShoeName = shoeLabel
-                                    showCustomShoeInput = false
-                                    AudioSynth.playTickSound()
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (isSelected) RunColors.brand.copy(alpha = 0.22f) else Color.Transparent,
-                                    contentColor = if (isSelected) RunColors.brandText else Color.White
-                                ),
-                                border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) RunColors.brand else RunColors.border),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = shoeLabel,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
-                                )
+                    if (defaultShoesList.isNotEmpty()) {
+                        // Chips de Seleção de Tênis com FlowRow adaptativo e alvos de toque >= 48.dp
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            defaultShoesList.take(3).forEach { shoeLabel ->
+                                val isSelected = selectedShoeName.equals(shoeLabel, ignoreCase = true) && !showCustomShoeInput
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedShoeName = shoeLabel
+                                        showCustomShoeInput = false
+                                        AudioSynth.playTickSound()
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isSelected) RunColors.brand.copy(alpha = 0.22f) else Color.Transparent,
+                                        contentColor = if (isSelected) RunColors.brandText else Color.White
+                                    ),
+                                    border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) RunColors.brand else RunColors.border),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = shoeLabel,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
+                    } else {
+                        Text(
+                            text = "Nenhum tênis cadastrado. Informe um modelo abaixo ou salve sem vincular tênis.",
+                            color = RunColors.textSecondary,
+                            fontSize = 12.sp
+                        )
                     }
 
                     // Botão/Campo para Adicionar Novo Tênis
@@ -1706,9 +1710,9 @@ fun RunningSummaryDialog(
                             value = customShoeName,
                             onValueChange = {
                                 customShoeName = it
-                                selectedShoeName = it.ifBlank { "Olympikus Corre 4" }
+                                selectedShoeName = it.trim()
                             },
-                            label = { Text("Nome do novo tênis (ex: Asics Novablast)", color = RunColors.textSecondary) },
+                            label = { Text("Nome do tênis (opcional)", color = RunColors.textSecondary) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -1737,7 +1741,11 @@ fun RunningSummaryDialog(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Text(
-                                    text = "Digitar/adicionar outro modelo de tênis",
+                                    text = if (defaultShoesList.isEmpty()) {
+                                        "Informar tênis utilizado (opcional)"
+                                    } else {
+                                        "Digitar/adicionar outro modelo de tênis"
+                                    },
                                     color = Color.White.copy(alpha = 0.85f),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold

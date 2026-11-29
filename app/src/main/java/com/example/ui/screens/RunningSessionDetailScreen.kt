@@ -273,15 +273,16 @@ fun RunningSessionDetailScreen(viewModel: MainViewModel) {
         }
     }
 
-    val currentShoeName = currentSession.shoeName?.ifBlank { null } ?: "Olympikus Corre 4"
+    val currentShoeName = currentSession.shoeName?.trim()?.ifBlank { null }
     val matchedShoe = remember(currentShoeName, runningShoes) {
-        runningShoes.firstOrNull { shoe -> viewModel.shoeMatches(shoe, currentShoeName) }
+        if (currentShoeName == null) null
+        else runningShoes.firstOrNull { shoe -> viewModel.shoeMatches(shoe, currentShoeName) }
     }
     val currentShoeDisplay = remember(currentShoeName, matchedShoe) {
         if (matchedShoe != null) {
             String.format(Locale.US, "%s • %.1f / %.0f km acumulados", matchedShoe.fullDisplayName(), matchedShoe.totalDistanceKm, matchedShoe.maxDistanceKm)
         } else {
-            currentShoeName
+            currentShoeName ?: "Não informado"
         }
     }
     val coroutineScope = rememberCoroutineScope()

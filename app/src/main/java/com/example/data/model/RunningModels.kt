@@ -3454,7 +3454,7 @@ fun String?.toOfficialRaceRecords(): List<OfficialRaceRecord> {
                     maxHeartRate = obj.optInt("maxHeartRate", 0),
                     avgCadenceSpm = obj.optInt("avgCadenceSpm", 0),
                     maxCadenceSpm = obj.optInt("maxCadenceSpm", 0),
-                    shoeUsed = obj.optString("shoeUsed", "Olympikus Corre 4 (42 BR)"),
+                    shoeUsed = obj.optString("shoeUsed", ""),
                     placementNotes = obj.optString("placementNotes", "")
                 )
             )
@@ -3468,7 +3468,7 @@ fun String?.toOfficialRaceRecords(): List<OfficialRaceRecord> {
 fun normalizeOfficialRaceShoeName(rawShoe: String?): String {
     val trimmed = rawShoe?.trim().orEmpty()
     return when {
-        trimmed.isBlank() -> "Olympikus Corre 4 (42 BR)"
+        trimmed.isBlank() -> ""
         trimmed.contains("Novablast", ignoreCase = true) && !trimmed.contains("BR", ignoreCase = true) ->
             "Asics Novablast 5 (43 BR)"
         trimmed.contains("Corre 4", ignoreCase = true) && !trimmed.contains("BR", ignoreCase = true) ->
@@ -3699,7 +3699,7 @@ data class UpcomingRaceEvent(
     val raceDateMillis: Long,
     val distanceCategory: String, // "5K", "10K", "21K", "TAF" ou personalizada
     val targetPace: String = "5'15\"/km",
-    val plannedShoe: String = "Olympikus Corre 4 (42 BR)",
+    val plannedShoe: String = "",
     val notes: String = "",
     val notifyOneWeekBefore: Boolean = true,
     val notifyOneDayBefore: Boolean = true
@@ -3753,7 +3753,7 @@ fun String?.toUpcomingRaceEvents(): List<UpcomingRaceEvent> {
                     raceDateMillis = obj.optLong("raceDateMillis", System.currentTimeMillis() + 14L * 86_400_000L),
                     distanceCategory = obj.optString("distanceCategory", "5K"),
                     targetPace = obj.optString("targetPace", "5'15\"/km"),
-                    plannedShoe = obj.optString("plannedShoe", "Olympikus Corre 4 (42 BR)"),
+                    plannedShoe = obj.optString("plannedShoe", ""),
                     notes = obj.optString("notes", ""),
                     notifyOneWeekBefore = obj.optBoolean("notifyOneWeekBefore", true),
                     notifyOneDayBefore = obj.optBoolean("notifyOneDayBefore", true)

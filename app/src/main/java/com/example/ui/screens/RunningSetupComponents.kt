@@ -146,22 +146,49 @@ fun RunningShoesBottomSheet(
                 if (shoes.isEmpty()) {
                     item {
                         Card(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("empty_running_shoes_card"),
                             colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A22)),
                             shape = RoundedCornerShape(16.dp)
                         ) {
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(24.dp),
-                                contentAlignment = Alignment.Center
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
                                     text = "Nenhum tênis cadastrado",
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Cadastre seu primeiro tênis para acompanhar a quilometragem e o desgaste da sua frota.",
                                     color = RunColors.textSecondary,
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Normal,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Button(
+                                    onClick = { showAddDialog = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("register_first_shoe_button"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = RunColors.brand),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Cadastrar primeiro tênis",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

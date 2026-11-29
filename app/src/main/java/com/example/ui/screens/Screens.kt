@@ -8614,7 +8614,7 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                     Button(
                         onClick = {
                             showFinishConfirmation = false
-                            viewModel.finishActiveWorkout(isEarly = completedSetsCount > 0, autoCompleteIfEmpty = true)
+                            viewModel.finishActiveWorkout(isEarly = completedSetsCount > 0, autoCompleteIfEmpty = false)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = if (completedSetsCount > 0) Error else Primary)
                     ) {
