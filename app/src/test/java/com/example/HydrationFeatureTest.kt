@@ -44,7 +44,6 @@ class HydrationFeatureTest {
             .commit()
         HydrationRepository.resetInMemoryCacheForTests()
         MainActivity.isRunningSessionActive = false
-        RunningTrackingService.isServiceRunning = false
         WorkoutForegroundService.isWorkoutActive = false
         WorkoutForegroundService.isServiceRunning = false
     }
@@ -52,7 +51,6 @@ class HydrationFeatureTest {
     @After
     fun tearDown() {
         MainActivity.isRunningSessionActive = false
-        RunningTrackingService.isServiceRunning = false
         WorkoutForegroundService.isWorkoutActive = false
         WorkoutForegroundService.isServiceRunning = false
         HydrationRepository.resetInMemoryCacheForTests()
