@@ -2118,6 +2118,11 @@ fun FullscreenMapDialog(
                                     export3dVideoProgress = 0.02f
                                     exportCoroutineScope.launch {
                                         try {
+                                            val exportProviderKey = if (activeStyle == MapTileStyle.SATELLITE) {
+                                                "satellite"
+                                            } else {
+                                                activeStyle.name.lowercase(Locale.US)
+                                            }
                                             com.example.utils.Route3dVideoExporter.exportAndShareRoute3dVideo(
                                                 context = context,
                                                 sessionId = resolvedSessionId,
@@ -2131,6 +2136,8 @@ fun FullscreenMapDialog(
                                                 routePoints = routePoints,
                                                 routePointItems = routePointItems,
                                                 mapStyle = activeStyle,
+                                                providerKey = exportProviderKey,
+                                                sessionDurationSec = sessionDurationSec,
                                                 colorByPace = colorByPace,
                                                 onProgress = { prog ->
                                                     export3dVideoProgress = prog
