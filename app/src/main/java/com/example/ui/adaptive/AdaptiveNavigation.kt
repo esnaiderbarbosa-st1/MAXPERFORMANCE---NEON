@@ -13,10 +13,13 @@ import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +75,9 @@ fun AdaptiveNavigation(
     val isPreSessionActive by viewModel.isPreSessionActive.collectAsState()
     val activeWorkout by viewModel.activeWorkout.collectAsState()
     val workoutDurationSec by viewModel.workoutDurationSeconds.collectAsState()
+    val isRestTimerActive by viewModel.isRestTimerActive.collectAsState()
+    val restTimeRemaining by viewModel.restTimeRemaining.collectAsState()
+    val restTimeTotal by viewModel.restTimeTotal.collectAsState()
     val hasActiveGymSession = (workoutFlowState == com.example.ui.viewmodel.WorkoutFlowState.Running || isPreSessionActive) && activeWorkout != null
 
     val navHighlightColor = if (appMode == AppMode.RUNNING) com.example.ui.theme.RunColors.brand else Primary
@@ -87,8 +95,14 @@ fun AdaptiveNavigation(
                                 ActiveWorkoutFloatingBar(
                                     workoutName = activeWorkout?.name ?: "Treino em Andamento",
                                     durationSeconds = workoutDurationSec,
+                                    isRestTimerActive = isRestTimerActive,
+                                    restRemainingSeconds = restTimeRemaining,
+                                    restTotalSeconds = restTimeTotal,
                                     onResumeClick = {
                                         com.example.utils.AudioSynth.playTickSound()
+                                        if (viewModel.isCurrentGymSessionStarted()) {
+                                            viewModel.resumeActiveWorkoutFromList()
+                                        }
                                         viewModel.activeScreen.value = AppScreen.PLAYER
                                     }
                                 )
@@ -216,8 +230,14 @@ fun AdaptiveNavigation(
                         ActiveWorkoutFloatingBar(
                             workoutName = activeWorkout?.name ?: "Treino em Andamento",
                             durationSeconds = workoutDurationSec,
+                            isRestTimerActive = isRestTimerActive,
+                            restRemainingSeconds = restTimeRemaining,
+                            restTotalSeconds = restTimeTotal,
                             onResumeClick = {
                                 com.example.utils.AudioSynth.playTickSound()
+                                if (viewModel.isCurrentGymSessionStarted()) {
+                                    viewModel.resumeActiveWorkoutFromList()
+                                }
                                 viewModel.activeScreen.value = AppScreen.PLAYER
                             }
                         )
@@ -299,8 +319,14 @@ fun AdaptiveNavigation(
                         ActiveWorkoutFloatingBar(
                             workoutName = activeWorkout?.name ?: "Treino em Andamento",
                             durationSeconds = workoutDurationSec,
+                            isRestTimerActive = isRestTimerActive,
+                            restRemainingSeconds = restTimeRemaining,
+                            restTotalSeconds = restTimeTotal,
                             onResumeClick = {
                                 com.example.utils.AudioSynth.playTickSound()
+                                if (viewModel.isCurrentGymSessionStarted()) {
+                                    viewModel.resumeActiveWorkoutFromList()
+                                }
                                 viewModel.activeScreen.value = AppScreen.PLAYER
                             }
                         )
@@ -311,87 +337,214 @@ fun AdaptiveNavigation(
     }
 }
 
+data class FloatingBarRestUiState(
+    val isVisible: Boolean,
+    val formattedCountdown: String,
+    val badgeLabel: String,
+    val progress: Float
+)
+
+fun resolveFloatingBarRestUiState(
+    isRestTimerActive: Boolean,
+    restRemainingSeconds: Int,
+    restTotalSeconds: Int
+): FloatingBarRestUiState {
+    val safeRemaining = restRemainingSeconds.coerceAtLeast(0)
+    val isVisible = isRestTimerActive || safeRemaining > 0
+    val safeTotal = restTotalSeconds.coerceAtLeast(safeRemaining).coerceAtLeast(1)
+    val mins = safeRemaining / 60
+    val secs = safeRemaining % 60
+    val formatted = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+    val progress = if (isVisible) {
+        (safeRemaining.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    return FloatingBarRestUiState(
+        isVisible = isVisible,
+        formattedCountdown = formatted,
+        badgeLabel = "Descanso $formatted",
+        progress = progress
+    )
+}
+
 @Composable
 fun ActiveWorkoutFloatingBar(
     workoutName: String,
     durationSeconds: Long,
-    onResumeClick: () -> Unit
+    onResumeClick: () -> Unit,
+    isRestTimerActive: Boolean = false,
+    restRemainingSeconds: Int = 0,
+    restTotalSeconds: Int = 60
 ) {
     val mins = durationSeconds / 60
     val secs = durationSeconds % 60
     val timeFormatted = String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
 
+    var liveRestRemaining by remember(restRemainingSeconds, isRestTimerActive) {
+        val physical = com.example.services.WorkoutServiceState.computeRemainingRestSeconds()
+        mutableIntStateOf(
+            if (com.example.services.WorkoutServiceState.isRestTimerActive.value &&
+                com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L
+            ) physical else restRemainingSeconds
+        )
+    }
+
+    LaunchedEffect(isRestTimerActive, restRemainingSeconds) {
+        while (com.example.services.WorkoutServiceState.isRestTimerActive.value &&
+            com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L
+        ) {
+            liveRestRemaining = com.example.services.WorkoutServiceState.computeRemainingRestSeconds()
+            kotlinx.coroutines.delay(250L)
+        }
+    }
+
+    val effectiveRestRemaining = if (com.example.services.WorkoutServiceState.isRestTimerActive.value &&
+        com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L
+    ) {
+        liveRestRemaining
+    } else {
+        restRemainingSeconds
+    }
+
+    val restUiState = resolveFloatingBarRestUiState(
+        isRestTimerActive = isRestTimerActive,
+        restRemainingSeconds = effectiveRestRemaining,
+        restTotalSeconds = restTotalSeconds
+    )
+    val isRestEndingSoon = restUiState.isVisible && effectiveRestRemaining in 1..5
+    val restAccentColor = if (isRestEndingSoon) Color(0xFFFF1744) else Color(0xFF00E5FF)
+
     Surface(
         onClick = onResumeClick,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("active_workout_floating_bar"),
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFF151922),
-        border = androidx.compose.foundation.BorderStroke(1.2.dp, Primary.copy(alpha = 0.65f)),
+        border = androidx.compose.foundation.BorderStroke(
+            1.2.dp,
+            if (restUiState.isVisible) restAccentColor.copy(alpha = 0.85f) else Primary.copy(alpha = 0.65f)
+        ),
         shadowElevation = 10.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (restUiState.isVisible) {
+                LinearProgressIndicator(
+                    progress = { restUiState.progress },
+                    color = restAccentColor,
+                    trackColor = Color.White.copy(alpha = 0.10f),
                     modifier = Modifier
-                        .size(9.dp)
-                        .clip( androidx.compose.foundation.shape.CircleShape)
-                        .background(Color(0xFF00E676))
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .testTag("floating_bar_rest_progress")
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "TREINO EM ANDAMENTO",
-                            color = Primary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.5.sp
-                        )
-                        Text(
-                            text = "• $timeFormatted",
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(if (restUiState.isVisible) restAccentColor else Color(0xFF00E676))
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "TREINO EM ANDAMENTO",
+                                color = Primary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.5.sp
+                            )
+                            Text(
+                                text = "• $timeFormatted",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = workoutName,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (restUiState.isVisible) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(restAccentColor.copy(alpha = 0.16f))
+                                        .border(
+                                            width = 1.dp,
+                                            color = restAccentColor.copy(alpha = 0.55f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("floating_bar_rest_badge")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Timer,
+                                        contentDescription = "Cronômetro de descanso",
+                                        tint = restAccentColor,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = restUiState.badgeLabel,
+                                        color = restAccentColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
                     }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Button(
+                    onClick = onResumeClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("floating_bar_resume_button")
+                ) {
                     Text(
-                        text = workoutName,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        text = "RETOMAR",
+                        color = Color.Black,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black
                     )
                 }
-            }
-
-            Button(
-                onClick = onResumeClick,
-                colors = ButtonDefaults.buttonColors(containerColor = Primary),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.height(34.dp)
-            ) {
-                Text(
-                    text = "RETOMAR",
-                    color = Color.Black,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Black
-                )
             }
         }
     }

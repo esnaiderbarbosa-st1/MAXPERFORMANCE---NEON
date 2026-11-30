@@ -4978,8 +4978,24 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
         var warmUpCompleted by remember { mutableStateOf(false) }
         var isStartingTransition by remember { mutableStateOf(false) }
 
+        val preSessionFlowState by viewModel.workoutFlowState.collectAsState()
+        val isSessionAlreadyStarted = com.example.ui.viewmodel.MainViewModel.isGymSessionStarted(
+            flowState = preSessionFlowState,
+            workoutDurationSeconds = workoutDurationState.value,
+            isWorkoutClockRunning = com.example.services.WorkoutServiceState.isWorkoutClockRunning,
+            isRestTimerActive = isRestActive,
+            restTimeRemaining = restRemaining,
+            exercises = activeExs
+        )
+
         val onStartWorkoutWithFeedback: () -> Unit = {
-            if (!isStartingTransition) {
+            if (isSessionAlreadyStarted) {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                try {
+                    com.example.utils.AudioSynth.playTickSound()
+                } catch (e: Exception) {}
+                viewModel.resumeActiveWorkoutFromList()
+            } else if (!isStartingTransition) {
                 isStartingTransition = true
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 try {
@@ -5046,7 +5062,7 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
         fun mainExerciseStableKey(ex: WorkoutExercise): String =
             "sess_ex_${ex.id.ifBlank { ex.sets.firstOrNull()?.id ?: ex.exerciseId }}_${ex.name}"
 
-        val showWarmUpStage = warmupEx != null && !warmUpSkipped && !warmUpCompleted
+        val showWarmUpStage = !isSessionAlreadyStarted && warmupEx != null && !warmUpSkipped && !warmUpCompleted
 
         Column(
             modifier = Modifier
@@ -5289,12 +5305,12 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Iniciar Treino",
+                                contentDescription = if (isSessionAlreadyStarted) "Continuar Treino" else "Iniciar Treino",
                                 tint = Color(0xFF06101E),
                                 modifier = Modifier.size(28.dp)
                             )
                             Text(
-                                text = "INICIAR TREINO",
+                                text = if (isSessionAlreadyStarted) "CONTINUAR TREINO" else "INICIAR TREINO",
                                 color = Color(0xFF06101E),
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Black,
@@ -5308,21 +5324,177 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                 }
             }
 
-            // 4.5 REST TIMER OVERLAY (IF REST TIMER IS RUNNING DURING SESSION)
+            // 4.5 FIXED REST TIMER BAR (ALWAYS VISIBLE ABOVE SCROLLABLE LIST WHILE REST IS ACTIVE)
+            var preSessionLiveRestRemaining by remember(restRemaining, isRestActive) {
+                val physical = com.example.services.WorkoutServiceState.computeRemainingRestSeconds()
+                mutableIntStateOf(
+                    if (com.example.services.WorkoutServiceState.isRestTimerActive.value &&
+                        com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L
+                    ) physical else restRemaining
+                )
+            }
+            LaunchedEffect(isRestActive, restRemaining) {
+                while (com.example.services.WorkoutServiceState.isRestTimerActive.value &&
+                    com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L
+                ) {
+                    preSessionLiveRestRemaining = com.example.services.WorkoutServiceState.computeRemainingRestSeconds()
+                    kotlinx.coroutines.delay(200L)
+                }
+            }
+            val effectivePreSessionRestRemaining = if (com.example.services.WorkoutServiceState.isRestTimerActive.value &&
+                com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L
+            ) {
+                preSessionLiveRestRemaining
+            } else {
+                restRemaining
+            }
+            val showFixedRestOverlay = com.example.ui.viewmodel.MainViewModel.shouldShowRestTimer(
+                isRestTimerActive = isRestActive,
+                restRemainingSeconds = effectivePreSessionRestRemaining
+            )
+            val activeRestExercise = com.example.ui.viewmodel.MainViewModel.resolveActiveRestExercise(
+                activeExercises = activeExs,
+                currentIndex = currentIndex
+            )
+
             AnimatedVisibility(
-                visible = isRestActive || restRemaining > 0,
+                visible = showFixedRestOverlay,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
-                com.example.ui.components.FlowRestOverlay(
-                    restRemaining = restRemaining,
-                    restTotal = if (restTotal > 0) restTotal else 60,
-                    nextExercise = mainExercises.getOrNull(currentIndex),
-                    onModifyRest = { delta -> viewModel.modifyRestTimer(delta) },
-                    onSkipRest = { viewModel.skipRestTimer() },
-                    currentBpm = currentBpm,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                )
+                val safeRestTotal = restTotal.coerceAtLeast(effectivePreSessionRestRemaining).coerceAtLeast(1)
+                val restProgress = (effectivePreSessionRestRemaining.toFloat() / safeRestTotal.toFloat()).coerceIn(0f, 1f)
+                val remMins = (effectivePreSessionRestRemaining / 60).coerceAtLeast(0)
+                val remSecs = (effectivePreSessionRestRemaining % 60).coerceAtLeast(0)
+                val formattedCountdown = String.format(Locale.US, "%02d:%02d", remMins, remSecs)
+                val isEndingSoon = effectivePreSessionRestRemaining in 1..5
+                val accentColor = if (isEndingSoon) Color(0xFFFF1744) else Color(0xFF00E5FF)
+                val nextSetIdx = activeRestExercise?.sets?.indexOfFirst { !it.completed }?.takeIf { it >= 0 }
+                val nextSetSubtitle = when {
+                    activeRestExercise == null -> "Toque para voltar ao exercício ativo"
+                    nextSetIdx != null -> "${activeRestExercise.name} • Próx.: Série ${nextSetIdx + 1}/${activeRestExercise.sets.size}"
+                    else -> "${activeRestExercise.name} • Voltar ao exercício"
+                }
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .testTag("presession_fixed_rest_overlay"),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF151924)),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.7f))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { restProgress },
+                            color = accentColor,
+                            trackColor = Color.White.copy(alpha = 0.10f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        try {
+                                            com.example.utils.AudioSynth.playTickSound()
+                                        } catch (e: Exception) {}
+                                        viewModel.resumeActiveWorkoutFromList()
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .testTag("presession_rest_overlay_return_area"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Timer,
+                                    contentDescription = "Cronômetro de descanso",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = formattedCountdown,
+                                            color = accentColor,
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Black,
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                        )
+                                        Text(
+                                            text = "DESCANSO",
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.6.sp
+                                        )
+                                    }
+                                    Text(
+                                        text = nextSetSubtitle,
+                                        color = Color.White.copy(alpha = 0.9f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Voltar ao exercício ativo",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Button(
+                                onClick = { viewModel.modifyRestTimer(15) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252B3B)),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("presession_rest_plus_15_button")
+                            ) {
+                                Text(
+                                    text = "+15s",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Button(
+                                onClick = { viewModel.skipRestTimer() },
+                                colors = ButtonDefaults.buttonColors(containerColor = Primary),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("presession_rest_skip_button")
+                            ) {
+                                Text(
+                                    text = "Pular",
+                                    color = Color(0xFF06101E),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 5. STAGE CONTENT: WARM-UP PREPARATION CARD OR MAIN EXERCISES LIST
@@ -5462,11 +5634,7 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                             val realIdx = activeExs.indexOfFirst { mainExerciseStableKey(it) == mainExerciseStableKey(ex) }.let { if (it != -1) it else idx }
 
                             val isExCompleted = ex.sets.isNotEmpty() && ex.sets.all { it.completed }
-                            val workoutFlowState by viewModel.workoutFlowState.collectAsState()
-                            val isSessionActuallyStarted = workoutFlowState == com.example.ui.viewmodel.WorkoutFlowState.Running ||
-                                    hasWorkoutDurationStarted ||
-                                    localMainExercises.any { itemEx -> itemEx.sets.any { it.completed } }
-                            val isExCurrent = isSessionActuallyStarted && (realIdx == currentIndex)
+                            val isExCurrent = isSessionAlreadyStarted && (realIdx == currentIndex)
 
                             com.example.ui.components.ExerciseCardWithState(
                                 exercise = ex,
@@ -5476,11 +5644,13 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                                 isUpcoming = !isExCompleted && !isExCurrent,
                                 adjustmentText = getPhysiologicalAdjustmentText(ex, activeW),
                                 onClick = {
-                                    if (!isSessionActuallyStarted) {
+                                    if (isSessionAlreadyStarted) {
+                                        viewModel.resumeActiveWorkoutFromList(targetExerciseIndex = realIdx)
+                                    } else {
                                         viewModel.confirmAndStartWorkout()
+                                        viewModel.currentExerciseIndex.value = realIdx
+                                        viewModel.isPreSessionActive.value = false
                                     }
-                                    viewModel.currentExerciseIndex.value = realIdx
-                                    viewModel.isPreSessionActive.value = false
                                     try {
                                         com.example.utils.AudioSynth.playTickSound()
                                     } catch (e: Exception) {}

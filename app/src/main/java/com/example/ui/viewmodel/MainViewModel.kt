@@ -2555,6 +2555,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         executeConfirmAndStartWorkoutInternal()
     }
 
+    fun isCurrentGymSessionStarted(): Boolean = isGymSessionStarted(
+        flowState = workoutFlowState.value,
+        workoutDurationSeconds = workoutDurationSeconds.value,
+        isWorkoutClockRunning = com.example.services.WorkoutServiceState.isWorkoutClockRunning,
+        isRestTimerActive = isRestTimerActive.value,
+        restTimeRemaining = restTimeRemaining.value,
+        exercises = activeExercises.value
+    )
+
+    /**
+     * Retoma uma sessao de treino ja iniciada a partir da tela de lista (`isPreSessionActive = true -> false`),
+     * preservando integralmente o cronometro de descanso, a duracao total do treino e as series ja registradas.
+     * Retorna `true` se a sessao ja estava iniciada e foi retomada sem reset.
+     */
+    fun resumeActiveWorkoutFromList(targetExerciseIndex: Int? = null): Boolean =
+        resumeActiveWorkoutFromListState(
+            flowState = workoutFlowState.value,
+            workoutDurationSeconds = workoutDurationSeconds.value,
+            isWorkoutClockRunning = com.example.services.WorkoutServiceState.isWorkoutClockRunning,
+            isRestTimerActive = isRestTimerActive.value,
+            restTimeRemaining = restTimeRemaining.value,
+            exercises = activeExercises.value,
+            isPreSessionActiveFlow = isPreSessionActive,
+            currentExerciseIndexFlow = currentExerciseIndex,
+            targetExerciseIndex = targetExerciseIndex
+        )
+
+    companion object {
+        fun resumeActiveWorkoutFromListState(
+            flowState: WorkoutFlowState,
+            workoutDurationSeconds: Long,
+            isWorkoutClockRunning: Boolean,
+            isRestTimerActive: Boolean,
+            restTimeRemaining: Int,
+            exercises: List<WorkoutExercise>,
+            isPreSessionActiveFlow: MutableStateFlow<Boolean>,
+            currentExerciseIndexFlow: MutableStateFlow<Int>,
+            targetExerciseIndex: Int? = null
+        ): Boolean {
+            if (!isGymSessionStarted(
+                    flowState = flowState,
+                    workoutDurationSeconds = workoutDurationSeconds,
+                    isWorkoutClockRunning = isWorkoutClockRunning,
+                    isRestTimerActive = isRestTimerActive,
+                    restTimeRemaining = restTimeRemaining,
+                    exercises = exercises
+                )
+            ) {
+                return false
+            }
+            if (targetExerciseIndex != null && targetExerciseIndex in exercises.indices) {
+                currentExerciseIndexFlow.value = targetExerciseIndex
+            }
+            isPreSessionActiveFlow.value = false
+            return true
+        }
+
+        fun isGymSessionStarted(
+            flowState: WorkoutFlowState,
+            workoutDurationSeconds: Long,
+            isWorkoutClockRunning: Boolean,
+            isRestTimerActive: Boolean,
+            restTimeRemaining: Int,
+            exercises: List<WorkoutExercise>
+        ): Boolean =
+            flowState == WorkoutFlowState.Running ||
+                workoutDurationSeconds > 0L ||
+                isWorkoutClockRunning ||
+                isRestTimerActive ||
+                restTimeRemaining > 0 ||
+                exercises.any { ex -> ex.sets.any { it.completed } }
+
+        fun resolveActiveRestExercise(
+            activeExercises: List<WorkoutExercise>,
+            currentIndex: Int
+        ): WorkoutExercise? = activeExercises.getOrNull(currentIndex)
+
+        fun shouldShowRestTimer(
+            isRestTimerActive: Boolean,
+            restRemainingSeconds: Int
+        ): Boolean = isRestTimerActive || restRemainingSeconds > 0
+    }
+
     private fun executeConfirmAndStartWorkoutInternal() {
         if (!isSessionRecoveryCompleted.get()) return
 
