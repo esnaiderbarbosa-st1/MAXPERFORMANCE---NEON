@@ -27,6 +27,9 @@ import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -57,9 +60,9 @@ import com.example.nutri.viewmodel.NutriViewModel
 import com.example.ui.components.AppModeSegmentedToggle
 
 /**
- * Raiz isolada do modulo MAX NUTRI (Fase 1 - 100% Offline).
+ * Raiz isolada do modulo MAX NUTRI (Fase 1 + Fase 2 - 100% Offline).
  * Possui seletor superior integrado (MAX RUN | MAX GYM | MAX NUTRI) e barra inferior propria
- * com 4 abas: Hoje | Suplementos | Historico | Config.
+ * com 5 abas: Hoje | Feira | Suplementos | Historico | Config.
  */
 @Composable
 fun NutriRootScreen(
@@ -87,7 +90,8 @@ fun NutriRootScreen(
 
     val navItems = listOf(
         Triple(NutriTab.TODAY, Icons.Default.RestaurantMenu, "Hoje"),
-        Triple(NutriTab.SUPPLEMENTS, Icons.Default.Medication, "Suplementos"),
+        Triple(NutriTab.SHOPPING, Icons.Default.ShoppingCart, "Feira"),
+        Triple(NutriTab.SUPPLEMENTS, Icons.Default.Medication, "Suplem."),
         Triple(NutriTab.HISTORY, Icons.Default.History, "Historico"),
         Triple(NutriTab.CONFIG, Icons.Default.Settings, "Config")
     )
@@ -124,7 +128,6 @@ fun NutriRootScreen(
                             fontStyle = FontStyle.Italic,
                             letterSpacing = 0.6.sp
                         )
-                        // Pill rapida de troca de perfil (Esnaider <-> Alyne)
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50.dp))
@@ -167,6 +170,7 @@ fun NutriRootScreen(
             }
         },
         bottomBar = {
+            val oosCount = uiState.outOfStockIngredientIds.size
             NavigationBar(
                 containerColor = NutriColors.BackgroundDeep,
                 tonalElevation = 8.dp,
@@ -180,15 +184,31 @@ fun NutriRootScreen(
                         selected = selected,
                         onClick = { nutriViewModel.selectTab(tab) },
                         icon = {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label
-                            )
+                            if (tab == NutriTab.SHOPPING && oosCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = NutriColors.FatAmber,
+                                            contentColor = Color.Black
+                                        ) {
+                                            Text(
+                                                text = oosCount.toString(),
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Black
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Icon(imageVector = icon, contentDescription = label)
+                                }
+                            } else {
+                                Icon(imageVector = icon, contentDescription = label)
+                            }
                         },
                         label = {
                             Text(
                                 text = label,
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 softWrap = false,
@@ -227,11 +247,30 @@ fun NutriRootScreen(
                     onSetRoutineOverride = nutriViewModel::setRoutineModeOverride,
                     onAddWater = nutriViewModel::addWater,
                     onUndoWater = nutriViewModel::undoLastWater,
+                    onConfirmEatOut = nutriViewModel::confirmEatOutMeal,
+                    onRemoveEatOutEntry = nutriViewModel::removeEatOutEntry,
+                    onDismissRebalance = nutriViewModel::dismissRebalanceBanner,
+                    onToggleOutOfStock = nutriViewModel::toggleOutOfStock,
                     onCopyWhatsAppSummary = {
                         val summary = nutriViewModel.buildWhatsAppSummaryText()
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         clipboard?.setPrimaryClip(ClipData.newPlainText("Resumo MAX NUTRI", summary))
                         Toast.makeText(context, "Resumo WhatsApp copiado!", Toast.LENGTH_SHORT).show()
+                    }
+                )
+                NutriTab.SHOPPING -> NutriShoppingScreen(
+                    uiState = uiState,
+                    onSelectScope = nutriViewModel::setShoppingScope,
+                    onSelectPeriodDays = nutriViewModel::setShoppingPeriodDays,
+                    onSelectOptionMix = nutriViewModel::setShoppingOptionMix,
+                    onToggleItemChecked = nutriViewModel::toggleShoppingItemChecked,
+                    onToggleOutOfStock = nutriViewModel::toggleOutOfStock,
+                    onClearChecked = nutriViewModel::clearCheckedShoppingItems,
+                    onCopyWhatsAppList = {
+                        val listText = nutriViewModel.buildWhatsAppShoppingText()
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("Lista de Feira MAX NUTRI", listText))
+                        Toast.makeText(context, "Lista de Feira copiada para WhatsApp!", Toast.LENGTH_SHORT).show()
                     }
                 )
                 NutriTab.SUPPLEMENTS -> NutriSupplementsScreen(
@@ -242,13 +281,22 @@ fun NutriRootScreen(
                     onTogglePaused = nutriViewModel::toggleSupplementPaused,
                     onDeleteSupplement = nutriViewModel::deleteSupplement
                 )
-                NutriTab.HISTORY -> NutriHistoryScreen(uiState = uiState)
+                NutriTab.HISTORY -> NutriHistoryScreen(
+                    uiState = uiState,
+                    onSelectSubTab = nutriViewModel::selectHistorySubTab,
+                    onAddOrUpdateBioEntry = nutriViewModel::addOrUpdateBioEntry,
+                    onDeleteBioEntry = nutriViewModel::deleteBioEntry,
+                    onApplyRecalibration = nutriViewModel::applyBioRecalibrationProposal,
+                    onDismissRecalibration = nutriViewModel::dismissBioRecalibrationProposal,
+                    onResetCustomTargets = nutriViewModel::resetCustomTargetsToPlanDefault
+                )
                 NutriTab.CONFIG -> NutriConfigScreen(
                     uiState = uiState,
                     onSelectProfile = nutriViewModel::selectProfile,
                     onSetRoutineOverride = nutriViewModel::setRoutineModeOverride,
                     onSetWholeMilkOpen = nutriViewModel::setWholeMilkPowderOpen,
                     onToggleAlyneCoffee = nutriViewModel::toggleAlyneSkimMilkCoffee,
+                    onToggleOutOfStock = nutriViewModel::toggleOutOfStock,
                     onExportJson = nutriViewModel::exportBackupJson,
                     onImportJson = nutriViewModel::importBackupJson,
                     onResetToday = nutriViewModel::resetToday

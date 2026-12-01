@@ -2,6 +2,7 @@ package com.example.nutri.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,18 +27,36 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.nutri.data.NutriCalculator
 import com.example.nutri.models.HistoryDaySummary
+import com.example.nutri.models.HistorySubTab
 import com.example.nutri.viewmodel.NutriUiState
 import kotlin.math.roundToInt
 
 @Composable
 fun NutriHistoryScreen(
-    uiState: NutriUiState
+    uiState: NutriUiState,
+    onSelectSubTab: (HistorySubTab) -> Unit = {},
+    onAddOrUpdateBioEntry: (
+        entryId: String?,
+        dateKey: String,
+        weightKg: Double,
+        bodyFatPercent: Double,
+        muscleMassKg: Double,
+        visceralFat: Double?,
+        bodyWaterPercent: Double,
+        segmentalNotes: String,
+        sourceLabel: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onDeleteBioEntry: (String) -> Unit = {},
+    onApplyRecalibration: () -> Unit = {},
+    onDismissRecalibration: () -> Unit = {},
+    onResetCustomTargets: () -> Unit = {}
 ) {
     val days = uiState.historyDays
     val avgAdherence = if (days.isNotEmpty()) {
@@ -46,97 +65,188 @@ fun NutriHistoryScreen(
         0
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("nutri_history_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item(key = "history_summary_header") {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = NutriColors.Surface,
-                border = BorderStroke(1.dp, NutriColors.Border),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "HISTORICO (ULTIMOS 30 DIAS)",
-                            color = NutriColors.AccentBright,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 0.8.sp
-                        )
-                        Text(
-                            text = "${uiState.activeProfileId.displayName} | ${days.size} dia(s) registrado(s)",
-                            color = NutriColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+    BioimpedanceTabHost(
+        uiState = uiState,
+        onAddOrUpdateBioEntry = onAddOrUpdateBioEntry,
+        onDeleteBioEntry = onDeleteBioEntry,
+        onApplyRecalibration = onApplyRecalibration,
+        onDismissRecalibration = onDismissRecalibration,
+        onResetCustomTargets = onResetCustomTargets
+    ) { isExtractingImage, onImportFitdaysClick, onOpenManualNew, onEditEntry, onOpenRecalibrationModal ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("nutri_history_list"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Seletor superior dentro da aba Historico: Diario | Bioimpedancia
+            item(key = "history_subtab_selector") {
+                HistorySubTabSelector(
+                    activeSubTab = uiState.activeHistorySubTab,
+                    hasPendingRecalibration = uiState.isBioProposalActionPending,
+                    onSelectSubTab = onSelectSubTab
+                )
+            }
+
+            if (uiState.activeHistorySubTab == HistorySubTab.BIOIMPEDANCE) {
+                bioimpedanceTabItems(
+                    uiState = uiState,
+                    isExtractingImage = isExtractingImage,
+                    onImportFitdaysClick = onImportFitdaysClick,
+                    onOpenManualNew = onOpenManualNew,
+                    onEditEntry = onEditEntry,
+                    onDeleteBioEntry = onDeleteBioEntry,
+                    onOpenRecalibrationModal = onOpenRecalibrationModal,
+                    onDismissRecalibration = onDismissRecalibration,
+                    onResetCustomTargets = onResetCustomTargets
+                )
+            } else {
+                item(key = "history_summary_header") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = NutriColors.Surface,
+                        border = BorderStroke(1.dp, NutriColors.Border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "HISTORICO (ULTIMOS 30 DIAS)",
+                                    color = NutriColors.AccentBright,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Text(
+                                    text = "${uiState.activeProfileId.displayName} | ${days.size} dia(s) registrado(s)",
+                                    color = NutriColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "$avgAdherence%",
+                                    color = NutriColors.AccentBright,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                                Text(
+                                    text = "Aderencia media",
+                                    color = NutriColors.TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "$avgAdherence%",
-                            color = NutriColors.AccentBright,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        Text(
-                            text = "Aderencia media",
-                            color = NutriColors.TextSecondary,
-                            fontSize = 10.sp
-                        )
+                }
+
+                if (days.isEmpty()) {
+                    item(key = "history_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = NutriColors.Surface,
+                            border = BorderStroke(1.dp, NutriColors.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = NutriColors.TextMuted,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Text(
+                                    text = "Nenhum dia registrado ainda",
+                                    color = NutriColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Marque suas refeicoes e agua na aba Hoje para gerar o historico offline.",
+                                    color = NutriColors.TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(days, key = { it.dateKey }) { day ->
+                        HistoryDayCard(day = day)
                     }
                 }
             }
         }
+    }
+}
 
-        if (days.isEmpty()) {
-            item(key = "history_empty") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = NutriColors.Surface,
-                    border = BorderStroke(1.dp, NutriColors.Border),
-                    modifier = Modifier.fillMaxWidth()
+@Composable
+private fun HistorySubTabSelector(
+    activeSubTab: HistorySubTab,
+    hasPendingRecalibration: Boolean,
+    onSelectSubTab: (HistorySubTab) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = NutriColors.Surface,
+        border = BorderStroke(1.dp, NutriColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            HistorySubTab.values().forEach { subTab ->
+                val selected = activeSubTab == subTab
+                val showDot = subTab == HistorySubTab.BIOIMPEDANCE && hasPendingRecalibration
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (selected) NutriColors.Accent else Color.Transparent
+                        )
+                        .clickable { onSelectSubTab(subTab) }
+                        .padding(vertical = 10.dp)
+                        .testTag("history_subtab_${subTab.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = null,
-                            tint = NutriColors.TextMuted,
-                            modifier = Modifier.size(34.dp)
-                        )
                         Text(
-                            text = "Nenhum dia registrado ainda",
-                            color = NutriColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
+                            text = subTab.label.uppercase(),
+                            color = if (selected) Color.Black else NutriColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.6.sp
                         )
-                        Text(
-                            text = "Marque suas refeicoes e agua na aba Hoje para gerar o historico offline.",
-                            color = NutriColors.TextSecondary,
-                            fontSize = 12.sp
-                        )
+                        if (showDot) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) Color.Black else NutriColors.FatAmber)
+                            )
+                        }
                     }
                 }
-            }
-        } else {
-            items(days, key = { it.dateKey }) { day ->
-                HistoryDayCard(day = day)
             }
         }
     }

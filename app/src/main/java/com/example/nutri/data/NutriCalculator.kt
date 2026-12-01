@@ -2,6 +2,7 @@ package com.example.nutri.data
 
 import com.example.nutri.models.DailyBalanceSummary
 import com.example.nutri.models.DailyNutriLog
+import com.example.nutri.models.EatOutMealEntry
 import com.example.nutri.models.EffectiveRoutineMode
 import com.example.nutri.models.FoodCategory
 import com.example.nutri.models.FoodItem
@@ -20,12 +21,14 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Motor puro e deterministico do MAX NUTRI (Fase 1):
+ * Motor puro e deterministico do MAX NUTRI (Fase 1 + Fase 2):
  * - Resolve rotina (Trabalho vs FDS)
  * - Aplica chave temporaria "Leite em Po Integral aberto" (Esnaider)
  * - Aplica interruptor "Cafe c/ 20g Leite em Po Desnatado" (Alyne)
  * - Aplica atalho "Dividir porcao de arroz" (Almoco -> Jantar)
  * - Aplica substituicoes offline
+ * - Integra controle "Sem Estoque" (sinalizando opcoes dependentes e priorizando alternativa disponivel)
+ * - Integra lancamentos "Comi Fora / Self-Service" (substituindo refeicao ou avulso)
  * - Calcula saldo diario, alerta de gordura >= 80% e resumo WhatsApp sem emojis
  */
 object NutriCalculator {
@@ -55,15 +58,19 @@ object NutriCalculator {
         profileId: NutriProfileId,
         routineMode: EffectiveRoutineMode,
         config: NutriProfileConfig,
-        log: DailyNutriLog
+        log: DailyNutriLog,
+        outOfStockIngredientIds: Set<String> = emptySet()
     ): List<ResolvedMeal> {
         val slots = NutriPlansCatalog.mealPlanFor(profileId, routineMode)
+        val eatOutByTargetMeal = log.eatOutEntries
+            .filter { !it.targetMealId.isNullOrBlank() }
+            .associateBy { it.targetMealId!! }
 
         // Calcula porcao de arroz transferida caso "Dividir porcao de arroz" esteja ativo no almoco
         var transferredRiceItem: FoodItem? = null
         if (log.splitLunchRice) {
             val lunchSlot = slots.firstOrNull { it.supportsRiceSplit }
-            if (lunchSlot != null) {
+            if (lunchSlot != null && !eatOutByTargetMeal.containsKey(lunchSlot.id)) {
                 val lunchOptIdx = (log.selectedOptionByMealId[lunchSlot.id] ?: 0)
                     .coerceIn(0, lunchSlot.options.lastIndex)
                 val lunchOption = lunchSlot.options[lunchOptIdx]
@@ -102,10 +109,96 @@ object NutriCalculator {
         }
 
         return slots.map { slot ->
-            val optIdx = (log.selectedOptionByMealId[slot.id] ?: 0)
+            // Mapeia ingredientes "Sem Estoque" por opcao da refeicao
+            val missingByOption = mutableMapOf<Int, List<String>>()
+            if (outOfStockIngredientIds.isNotEmpty()) {
+                slot.options.forEachIndexed { idx, opt ->
+                    val missingNames = opt.items.mapNotNull { rawItem ->
+                        val sub = log.substitutionsByMealAndItemKey[substitutionKey(slot.id, rawItem.id)]
+                        val effectiveItem = if (sub != null) {
+                            rawItem.copy(name = sub.replacementName)
+                        } else {
+                            rawItem
+                        }
+                        val ingId = NutriIngredientCatalog.resolveBaseIngredientId(effectiveItem)
+                        if (ingId != null && ingId in outOfStockIngredientIds) {
+                            NutriIngredientCatalog.displayNameFor(ingId)
+                        } else {
+                            null
+                        }
+                    }.distinct()
+                    if (missingNames.isNotEmpty()) {
+                        missingByOption[idx] = missingNames
+                    }
+                }
+            }
+
+            val preferredIdx = (log.selectedOptionByMealId[slot.id] ?: 0)
                 .coerceIn(0, slot.options.lastIndex)
-            val option = slot.options[optIdx]
+
+            // Prioriza automaticamente uma opcao alternativa disponivel se a preferida depender de item Sem Estoque
+            val preferredMissing = missingByOption[preferredIdx].orEmpty()
+            var effectiveOptIdx = preferredIdx
+            var autoSwitched = false
             val badges = mutableListOf<String>()
+
+            if (preferredMissing.isNotEmpty()) {
+                val availableAlternative = slot.options.indices.firstOrNull { idx ->
+                    missingByOption[idx].isNullOrEmpty()
+                }
+                if (availableAlternative != null && availableAlternative != preferredIdx) {
+                    effectiveOptIdx = availableAlternative
+                    autoSwitched = true
+                    badges.add(
+                        "Opcao ${preferredIdx + 1} indisponivel (Falta: ${preferredMissing.joinToString(", ")}) - priorizada Opcao ${availableAlternative + 1}"
+                    )
+                } else {
+                    badges.add("Falta: ${preferredMissing.joinToString(", ")} - use Substituir (Offline)")
+                }
+            }
+
+            val option = slot.options[effectiveOptIdx]
+            val eatOutOverride = eatOutByTargetMeal[slot.id]
+
+            // Se esta refeicao foi substituida por um registro "Comi Fora / Self-Service"
+            if (eatOutOverride != null) {
+                val eatOutFoodItems = eatOutOverride.items.mapIndexed { idx, plateItem ->
+                    FoodItem(
+                        id = "${eatOutOverride.id}_item_$idx",
+                        name = plateItem.name,
+                        grams = plateItem.estimatedGrams,
+                        category = FoodCategory.FREE,
+                        calories = plateItem.calories,
+                        proteinG = plateItem.proteinG,
+                        carbsG = plateItem.carbsG,
+                        fatG = plateItem.fatG,
+                        isSubstitutable = false,
+                        note = plateItem.rawClause
+                    )
+                }
+                val weightLabel = eatOutOverride.scaleWeightGrams?.let { " (${it}g balanca)" } ?: ""
+                val aiLabel = if (eatOutOverride.usedAiRefinement) " | Refinado IA" else " | Offline"
+                val eatOutBadges = buildList {
+                    add("Comi fora / Self-service$weightLabel$aiLabel")
+                    eatOutOverride.rebalanceRecommendation?.let { rec ->
+                        add(rec.actionHint)
+                    }
+                }
+                return@map ResolvedMeal(
+                    slot = slot,
+                    selectedOptionIndex = effectiveOptIdx,
+                    selectedOption = option,
+                    resolvedItems = eatOutFoodItems,
+                    totals = eatOutOverride.totals,
+                    isCompleted = true,
+                    hasSubstitutions = true,
+                    adjustmentBadges = eatOutBadges,
+                    missingIngredientsByOption = missingByOption,
+                    autoSwitchedDueToOutOfStock = autoSwitched,
+                    eatOutOverride = eatOutOverride
+                )
+            }
+
             var hasSub = false
 
             val isAlyneCoffeeActiveForThisMeal = profileId == NutriProfileId.ALYNE && (
@@ -153,7 +246,6 @@ object NutriCalculator {
                 if (isEsnaiderWholeMilkActive && sub == null) {
                     when (item.wholeMilkDiscountTag) {
                         NutriPlansCatalog.TAG_WHOLE_MILK_MUCARELA -> {
-                            // Reduz mucarela pela metade (ex: 20g -> 10g ou 10g -> 5g) para compensar gordura do leite integral
                             val newGrams = max(0, item.grams / 2)
                             val ratio = if (item.grams > 0) newGrams.toDouble() / item.grams.toDouble() else 0.0
                             item = item.copy(
@@ -167,7 +259,6 @@ object NutriCalculator {
                             badges.add("Ajuste Leite Integral: mucarela reduzida para compensar gordura")
                         }
                         NutriPlansCatalog.TAG_WHOLE_MILK_PEANUT -> {
-                            // Reduz pasta de amendoim em ~7g (compensa ~3.5g gordura / 42 kcal)
                             val reduction = minOf(7, item.grams)
                             val newGrams = max(0, item.grams - reduction)
                             val ratio = if (item.grams > 0) newGrams.toDouble() / item.grams.toDouble() else 0.0
@@ -187,9 +278,9 @@ object NutriCalculator {
                 // 4. Aplica reducao proporcional de carboidrato (cuscuz/aveia/pao) na chave da Alyne
                 if (isAlyneCoffeeActiveForThisMeal && item.alyneCoffeeCarbTag != null) {
                     val reductionGrams = when (item.alyneCoffeeCarbTag) {
-                        NutriPlansCatalog.TAG_ALYNE_CARB_CUSCUZ -> 40 // ~10g carb de 20g leite desnatado
-                        NutriPlansCatalog.TAG_ALYNE_CARB_AVEIA -> 18  // ~10.5g carb
-                        NutriPlansCatalog.TAG_ALYNE_CARB_PAO -> 20    // ~10.0g carb
+                        NutriPlansCatalog.TAG_ALYNE_CARB_CUSCUZ -> 40
+                        NutriPlansCatalog.TAG_ALYNE_CARB_AVEIA -> 18
+                        NutriPlansCatalog.TAG_ALYNE_CARB_PAO -> 20
                         else -> 0
                     }
                     if (reductionGrams > 0 && item.grams > 0) {
@@ -272,13 +363,16 @@ object NutriCalculator {
 
             ResolvedMeal(
                 slot = slot,
-                selectedOptionIndex = optIdx,
+                selectedOptionIndex = effectiveOptIdx,
                 selectedOption = option,
                 resolvedItems = resolvedItems,
                 totals = totals,
                 isCompleted = slot.id in log.completedMealIds,
                 hasSubstitutions = hasSub,
-                adjustmentBadges = badges.distinct()
+                adjustmentBadges = badges.distinct(),
+                missingIngredientsByOption = missingByOption,
+                autoSwitchedDueToOutOfStock = autoSwitched,
+                eatOutOverride = null
             )
         }
     }
@@ -286,14 +380,21 @@ object NutriCalculator {
     fun calculateDailyBalance(
         profileId: NutriProfileId,
         resolvedMeals: List<ResolvedMeal>,
-        waterMl: Int
+        waterMl: Int,
+        standaloneEatOutEntries: List<EatOutMealEntry> = emptyList(),
+        targetsOverride: com.example.nutri.models.MacroTargets? = null
     ): DailyBalanceSummary {
-        val targets = NutriPlansCatalog.targetsFor(profileId)
+        val targets = targetsOverride ?: NutriPlansCatalog.targetsFor(profileId)
         val completedMeals = resolvedMeals.filter { it.isCompleted }
 
-        val consumed = completedMeals.fold(MacroTotals()) { acc, meal ->
+        val mealsConsumed = completedMeals.fold(MacroTotals()) { acc, meal ->
             acc + meal.totals
-        }.let {
+        }
+        val standaloneConsumed = standaloneEatOutEntries
+            .filter { it.targetMealId.isNullOrBlank() }
+            .fold(MacroTotals()) { acc, entry -> acc + entry.totals }
+
+        val consumed = (mealsConsumed + standaloneConsumed).let {
             it.copy(
                 proteinG = roundOneDecimal(it.proteinG),
                 carbsG = roundOneDecimal(it.carbsG),
@@ -301,9 +402,7 @@ object NutriCalculator {
             )
         }
 
-        val plannedTotal = resolvedMeals.fold(MacroTotals()) { acc, meal ->
-            acc + meal.totals
-        }.let {
+        val plannedTotal = (resolvedMeals.fold(MacroTotals()) { acc, meal -> acc + meal.totals } + standaloneConsumed).let {
             it.copy(
                 proteinG = roundOneDecimal(it.proteinG),
                 carbsG = roundOneDecimal(it.carbsG),
@@ -348,18 +447,22 @@ object NutriCalculator {
 
     fun buildHistorySummary(
         log: DailyNutriLog,
-        config: NutriProfileConfig
+        config: NutriProfileConfig,
+        outOfStockIngredientIds: Set<String> = emptySet()
     ): HistoryDaySummary {
         val resolved = resolveMeals(
             profileId = log.profileId,
             routineMode = log.routineSnapshot,
             config = config,
-            log = log
+            log = log,
+            outOfStockIngredientIds = outOfStockIngredientIds
         )
         val balance = calculateDailyBalance(
             profileId = log.profileId,
             resolvedMeals = resolved,
-            waterMl = log.waterMl
+            waterMl = log.waterMl,
+            standaloneEatOutEntries = log.eatOutEntries.filter { it.targetMealId.isNullOrBlank() },
+            targetsOverride = config.customTargetsOverride
         )
         return HistoryDaySummary(
             dateKey = log.dateKey,
@@ -384,7 +487,8 @@ object NutriCalculator {
         balance: DailyBalanceSummary,
         resolvedMeals: List<ResolvedMeal>,
         activeSupplements: List<SupplementItem>,
-        completedSupplementIds: List<String>
+        completedSupplementIds: List<String>,
+        standaloneEatOutEntries: List<EatOutMealEntry> = emptyList()
     ): String {
         val formattedDate = formatDateBr(dateKey)
         val fatPct = (balance.fatProgress * 100f).roundToInt()
@@ -418,11 +522,28 @@ object NutriCalculator {
         sb.appendLine("REFEICOES (${balance.completedMealsCount}/${balance.totalMealsCount} concluidas - ${balance.adherencePercent}%)")
         for (meal in resolvedMeals) {
             val status = if (meal.isCompleted) "[OK]" else "[PENDENTE]"
-            val subTag = if (meal.hasSubstitutions) " [Substituido]" else ""
+            val subTag = when {
+                meal.eatOutOverride != null -> " [Comi Fora]"
+                meal.hasSubstitutions -> " [Substituido]"
+                else -> ""
+            }
             sb.appendLine(
                 "$status ${meal.slot.timeLabel} ${meal.slot.title} (${meal.selectedOption.label}$subTag) - " +
                     "${meal.totals.calories} kcal (P:${formatDec(meal.totals.proteinG)}g C:${formatDec(meal.totals.carbsG)}g G:${formatDec(meal.totals.fatG)}g)"
             )
+        }
+
+        val looseEntries = standaloneEatOutEntries.filter { it.targetMealId.isNullOrBlank() }
+        if (looseEntries.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("COMI FORA / AVULSO (${looseEntries.size})")
+            for (entry in looseEntries) {
+                val wt = entry.scaleWeightGrams?.let { " (${it}g)" } ?: ""
+                sb.appendLine(
+                    "[OK] ${entry.description}$wt - ${entry.totals.calories} kcal " +
+                        "(P:${formatDec(entry.totals.proteinG)}g C:${formatDec(entry.totals.carbsG)}g G:${formatDec(entry.totals.fatG)}g)"
+                )
+            }
         }
 
         if (activeSupplements.isNotEmpty()) {

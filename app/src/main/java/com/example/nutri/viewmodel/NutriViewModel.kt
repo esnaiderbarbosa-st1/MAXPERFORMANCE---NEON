@@ -3,20 +3,34 @@ package com.example.nutri.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.example.nutri.data.NutriBioimpedanceAnalyzer
 import com.example.nutri.data.NutriCalculator
+import com.example.nutri.data.NutriEatOutEstimator
+import com.example.nutri.data.NutriIngredientCatalog
 import com.example.nutri.data.NutriPlansCatalog
+import com.example.nutri.data.NutriShoppingListGenerator
 import com.example.nutri.data.NutriSubstitutionTable
+import com.example.nutri.models.BioRecalibrationProposal
+import com.example.nutri.models.BioimpedanceDelta
+import com.example.nutri.models.BioimpedanceEntry
 import com.example.nutri.models.DailyBalanceSummary
 import com.example.nutri.models.DailyNutriLog
+import com.example.nutri.models.EatOutMealEntry
 import com.example.nutri.models.EffectiveRoutineMode
 import com.example.nutri.models.FoodItem
 import com.example.nutri.models.HistoryDaySummary
+import com.example.nutri.models.HistorySubTab
 import com.example.nutri.models.NutriAppState
 import com.example.nutri.models.NutriProfileConfig
 import com.example.nutri.models.NutriProfileId
+import com.example.nutri.models.NutriShoppingConfig
 import com.example.nutri.models.NutriTab
+import com.example.nutri.models.OptionMixMode
+import com.example.nutri.models.RebalanceRecommendation
 import com.example.nutri.models.ResolvedMeal
 import com.example.nutri.models.RoutineModeOverride
+import com.example.nutri.models.ShoppingListResult
+import com.example.nutri.models.ShoppingScope
 import com.example.nutri.models.SubstitutionFood
 import com.example.nutri.models.SupplementItem
 import com.example.nutri.repository.NutriRepository
@@ -30,6 +44,7 @@ import java.util.UUID
 
 data class NutriUiState(
     val activeTab: NutriTab = NutriTab.TODAY,
+    val activeHistorySubTab: HistorySubTab = HistorySubTab.DAILY,
     val todayDateKey: String = "",
     val activeProfileId: NutriProfileId = NutriProfileId.ESNAIDER,
     val profileConfig: NutriProfileConfig = NutriProfileConfig(NutriProfileId.ESNAIDER),
@@ -44,6 +59,27 @@ data class NutriUiState(
     ),
     val supplements: List<SupplementItem> = emptyList(),
     val historyDays: List<HistoryDaySummary> = emptyList(),
+    val outOfStockIngredientIds: Set<String> = emptySet(),
+    val shoppingList: ShoppingListResult = NutriShoppingListGenerator.generate(
+        shoppingConfig = NutriShoppingConfig(),
+        esnaiderConfig = NutriProfileConfig(NutriProfileId.ESNAIDER),
+        alyneBreakfastCoffee = false,
+        alyneDinnerCoffee = false,
+        outOfStockIngredientIds = emptySet()
+    ),
+    val standaloneEatOutEntries: List<EatOutMealEntry> = emptyList(),
+    val latestRebalanceRecommendation: RebalanceRecommendation? = null,
+    val bioEntries: List<BioimpedanceEntry> = emptyList(),
+    val bioBaseline: BioimpedanceEntry = NutriBioimpedanceAnalyzer.defaultBaselineFor(NutriProfileId.ESNAIDER),
+    val bioLatest: BioimpedanceEntry = NutriBioimpedanceAnalyzer.defaultBaselineFor(NutriProfileId.ESNAIDER),
+    val bioDeltaFromBaseline: BioimpedanceDelta? = null,
+    val bioDeltaFromPrevious: BioimpedanceDelta? = null,
+    val bioProposal: BioRecalibrationProposal = NutriBioimpedanceAnalyzer.analyze(
+        profileId = NutriProfileId.ESNAIDER,
+        entries = listOf(NutriBioimpedanceAnalyzer.defaultBaselineFor(NutriProfileId.ESNAIDER)),
+        currentTargets = NutriPlansCatalog.targetsFor(NutriProfileId.ESNAIDER)
+    ),
+    val isBioProposalActionPending: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -55,12 +91,13 @@ class NutriViewModel(
     private var currentAppState: NutriAppState = repository.loadState()
     private val expandedMealIds = mutableSetOf<String>()
     private var activeTab: NutriTab = NutriTab.TODAY
+    private var activeHistorySubTab: HistorySubTab = HistorySubTab.DAILY
+    private var dismissedRebalanceEntryId: String? = null
 
     private val _uiState = MutableStateFlow(buildUiState())
     val uiState: StateFlow<NutriUiState> = _uiState.asStateFlow()
 
     init {
-        // Expande automaticamente a primeira refeicao pendente ao abrir
         val firstPending = _uiState.value.resolvedMeals.firstOrNull { !it.isCompleted }
         if (firstPending != null) {
             expandedMealIds.add(firstPending.slot.id)
@@ -73,14 +110,26 @@ class NutriViewModel(
         emitState()
     }
 
+    fun selectHistorySubTab(subTab: HistorySubTab) {
+        activeHistorySubTab = subTab
+        emitState()
+    }
+
     fun clearStatusMessage() {
         _uiState.value = _uiState.value.copy(statusMessage = null)
+    }
+
+    fun dismissRebalanceBanner() {
+        val lastEntry = currentTodayLog().eatOutEntries.lastOrNull()
+        dismissedRebalanceEntryId = lastEntry?.id
+        emitState()
     }
 
     fun selectProfile(profileId: NutriProfileId) {
         if (currentAppState.activeProfileId == profileId) return
         currentAppState = currentAppState.copy(activeProfileId = profileId)
         expandedMealIds.clear()
+        dismissedRebalanceEntryId = null
         persistAndEmit(statusMessage = "Perfil alterado para ${profileId.displayName}")
         val firstPending = _uiState.value.resolvedMeals.firstOrNull { !it.isCompleted }
         if (firstPending != null) {
@@ -163,7 +212,6 @@ class NutriViewModel(
             }
             log.copy(completedMealIds = updated)
         }
-        // Recolhe automaticamente ao marcar como consumida
         if (!currentCompleted) {
             expandedMealIds.remove(mealId)
             emitState()
@@ -174,7 +222,6 @@ class NutriViewModel(
         updateTodayLog { log ->
             val updatedOptions = log.selectedOptionByMealId.toMutableMap()
             updatedOptions[mealId] = optionIndex
-            // Limpa substituicoes antigas dessa refeicao ao trocar de opcao
             val cleanedSubs = log.substitutionsByMealAndItemKey.filterKeys { !it.startsWith("$mealId::") }
             log.copy(
                 selectedOptionByMealId = updatedOptions,
@@ -203,6 +250,356 @@ class NutriViewModel(
         }
         emitState(statusMessage = "Item restaurado ao plano original")
     }
+
+    // --- FASE 2: COMI FORA / SELF-SERVICE ---
+
+    fun confirmEatOutMeal(
+        targetMealId: String?,
+        description: String,
+        scaleWeightGrams: Int?,
+        estimation: NutriEatOutEstimator.EstimationResult
+    ) {
+        val cleanDesc = description.trim().ifEmpty { "Prato self-service" }
+        val stateBefore = _uiState.value
+        val replacedMeal = targetMealId?.let { id ->
+            stateBefore.resolvedMeals.firstOrNull { it.slot.id == id }
+        }
+        val targetLabel = replacedMeal?.slot?.title ?: "Lancamento Avulso"
+        val entryId = "eatout_${UUID.randomUUID().toString().take(8)}"
+
+        // Calcula saldo projetado apos a confirmacao para gerar recomendacao exata de rebalanceamento
+        val prelimEntry = EatOutMealEntry(
+            id = entryId,
+            targetMealId = targetMealId,
+            targetMealLabel = targetLabel,
+            description = cleanDesc,
+            scaleWeightGrams = scaleWeightGrams?.takeIf { it > 0 },
+            items = estimation.items,
+            totals = estimation.totals,
+            usedAiRefinement = estimation.usedAiRefinement,
+            rebalanceRecommendation = null,
+            timestampMs = System.currentTimeMillis()
+        )
+
+        val previewLog = currentTodayLog().let { log ->
+            val filteredEntries = if (targetMealId != null) {
+                log.eatOutEntries.filterNot { it.targetMealId == targetMealId }
+            } else {
+                log.eatOutEntries
+            }
+            val updatedCompleted = if (targetMealId != null && targetMealId !in log.completedMealIds) {
+                log.completedMealIds + targetMealId
+            } else {
+                log.completedMealIds
+            }
+            log.copy(
+                completedMealIds = updatedCompleted,
+                eatOutEntries = filteredEntries + prelimEntry
+            )
+        }
+
+        val previewMeals = NutriCalculator.resolveMeals(
+            profileId = stateBefore.activeProfileId,
+            routineMode = stateBefore.effectiveRoutineMode,
+            config = stateBefore.profileConfig,
+            log = previewLog,
+            outOfStockIngredientIds = currentAppState.outOfStockIngredientIds.toSet()
+        )
+        val previewBalance = NutriCalculator.calculateDailyBalance(
+            profileId = stateBefore.activeProfileId,
+            resolvedMeals = previewMeals,
+            waterMl = previewLog.waterMl,
+            standaloneEatOutEntries = previewLog.eatOutEntries.filter { it.targetMealId.isNullOrBlank() }
+        )
+
+        val recommendation = NutriEatOutEstimator.buildRebalanceRecommendation(
+            profileId = stateBefore.activeProfileId,
+            eatOutTotals = estimation.totals,
+            replacedMeal = replacedMeal,
+            balanceAfter = previewBalance
+        )
+
+        val finalEntry = prelimEntry.copy(rebalanceRecommendation = recommendation)
+        dismissedRebalanceEntryId = null
+
+        updateTodayLog { log ->
+            val filteredEntries = if (targetMealId != null) {
+                log.eatOutEntries.filterNot { it.targetMealId == targetMealId }
+            } else {
+                log.eatOutEntries
+            }
+            val updatedCompleted = if (targetMealId != null && targetMealId !in log.completedMealIds) {
+                log.completedMealIds + targetMealId
+            } else {
+                log.completedMealIds
+            }
+            log.copy(
+                completedMealIds = updatedCompleted,
+                eatOutEntries = filteredEntries + finalEntry
+            )
+        }
+
+        if (targetMealId != null) {
+            expandedMealIds.remove(targetMealId)
+        }
+        emitState(statusMessage = "Prato registrado (${estimation.totals.calories} kcal)")
+    }
+
+    fun removeEatOutEntry(entryId: String) {
+        var removedTargetMealId: String? = null
+        updateTodayLog { log ->
+            val target = log.eatOutEntries.firstOrNull { it.id == entryId }
+            removedTargetMealId = target?.targetMealId
+            val updatedCompleted = if (removedTargetMealId != null) {
+                log.completedMealIds - removedTargetMealId!!
+            } else {
+                log.completedMealIds
+            }
+            log.copy(
+                completedMealIds = updatedCompleted,
+                eatOutEntries = log.eatOutEntries.filterNot { it.id == entryId }
+            )
+        }
+        emitState(statusMessage = "Lancamento self-service removido")
+    }
+
+    // --- FASE 2: CONTROLE "SEM ESTOQUE" & LISTA DE FEIRA ---
+
+    fun toggleOutOfStock(ingredientId: String) {
+        val current = currentAppState.outOfStockIngredientIds.toMutableList()
+        val nowMissing = if (ingredientId in current) {
+            current.remove(ingredientId)
+            false
+        } else {
+            current.add(ingredientId)
+            true
+        }
+        val updatedChecked = if (nowMissing) {
+            // Se marcou como sem estoque, remove check de comprado na lista de feira
+            currentAppState.shoppingConfig.checkedIngredientIds - ingredientId
+        } else {
+            currentAppState.shoppingConfig.checkedIngredientIds
+        }
+        currentAppState = currentAppState.copy(
+            outOfStockIngredientIds = current.distinct(),
+            shoppingConfig = currentAppState.shoppingConfig.copy(checkedIngredientIds = updatedChecked)
+        )
+        val name = NutriIngredientCatalog.displayNameFor(ingredientId)
+        persistAndEmit(
+            statusMessage = if (nowMissing) "$name marcado como Sem Estoque" else "$name restaurado no estoque"
+        )
+    }
+
+    fun setShoppingScope(scope: ShoppingScope) {
+        currentAppState = currentAppState.copy(
+            shoppingConfig = currentAppState.shoppingConfig.copy(scope = scope)
+        )
+        persistAndEmit()
+    }
+
+    fun setShoppingPeriodDays(days: Int) {
+        val validDays = if (days == 7) 7 else 15
+        currentAppState = currentAppState.copy(
+            shoppingConfig = currentAppState.shoppingConfig.copy(periodDays = validDays)
+        )
+        persistAndEmit()
+    }
+
+    fun setShoppingOptionMix(mix: OptionMixMode) {
+        currentAppState = currentAppState.copy(
+            shoppingConfig = currentAppState.shoppingConfig.copy(optionMix = mix)
+        )
+        persistAndEmit()
+    }
+
+    /**
+     * Dar check em um item comprado na Lista de Feira:
+     * - Marca o item como comprado na feira atual
+     * - Remove automaticamente o status "Sem Estoque", restaurando as refeicoes na aba Hoje
+     */
+    fun toggleShoppingItemChecked(ingredientId: String) {
+        val checked = currentAppState.shoppingConfig.checkedIngredientIds.toMutableList()
+        val wasChecked = ingredientId in checked
+        val updatedOutOfStock = currentAppState.outOfStockIngredientIds.toMutableList()
+        var restoredFromOutOfStock = false
+
+        if (wasChecked) {
+            checked.remove(ingredientId)
+        } else {
+            checked.add(ingredientId)
+            if (updatedOutOfStock.remove(ingredientId)) {
+                restoredFromOutOfStock = true
+            }
+        }
+
+        currentAppState = currentAppState.copy(
+            outOfStockIngredientIds = updatedOutOfStock,
+            shoppingConfig = currentAppState.shoppingConfig.copy(checkedIngredientIds = checked.distinct())
+        )
+        val name = NutriIngredientCatalog.displayNameFor(ingredientId)
+        persistAndEmit(
+            statusMessage = if (restoredFromOutOfStock) {
+                "$name comprado: estoque e cardapio restaurados"
+            } else {
+                null
+            }
+        )
+    }
+
+    fun clearCheckedShoppingItems() {
+        currentAppState = currentAppState.copy(
+            shoppingConfig = currentAppState.shoppingConfig.copy(checkedIngredientIds = emptyList())
+        )
+        persistAndEmit(statusMessage = "Marcacoes de compra limpas")
+    }
+
+    fun buildWhatsAppShoppingText(): String {
+        return NutriShoppingListGenerator.buildWhatsAppShoppingText(_uiState.value.shoppingList)
+    }
+
+    // --- FASE 3: BIOIMPEDANCIA FITDAYS & RECALIBRAGEM ASSISTIDA ---
+
+    fun addOrUpdateBioEntry(
+        entryId: String? = null,
+        dateKey: String,
+        weightKg: Double,
+        bodyFatPercent: Double,
+        muscleMassKg: Double,
+        visceralFat: Double?,
+        bodyWaterPercent: Double,
+        segmentalNotes: String = "",
+        sourceLabel: String = "Manual"
+    ) {
+        val profile = currentAppState.activeProfileId
+        val existingList = currentBioEntriesFor(profile).toMutableList()
+        val cleanDate = dateKey.trim().ifEmpty { currentDateKey(calendarProvider()) }
+        val existing = entryId?.let { id -> existingList.firstOrNull { it.id == id } }
+
+        val updatedList = if (existing != null) {
+            existingList.map { item ->
+                if (item.id == existing.id) {
+                    item.copy(
+                        dateKey = if (item.isBaseline) item.dateKey else cleanDate,
+                        weightKg = weightKg,
+                        bodyFatPercent = bodyFatPercent,
+                        muscleMassKg = muscleMassKg,
+                        visceralFat = visceralFat,
+                        bodyWaterPercent = bodyWaterPercent,
+                        segmentalNotes = segmentalNotes.trim()
+                    )
+                } else {
+                    item
+                }
+            }
+        } else {
+            val newEntry = BioimpedanceEntry(
+                id = "bio_${UUID.randomUUID().toString().take(8)}",
+                dateKey = cleanDate,
+                weightKg = weightKg,
+                bodyFatPercent = bodyFatPercent,
+                muscleMassKg = muscleMassKg,
+                visceralFat = visceralFat,
+                bodyWaterPercent = bodyWaterPercent,
+                segmentalNotes = segmentalNotes.trim(),
+                isBaseline = false,
+                sourceLabel = sourceLabel.ifBlank { "Manual" },
+                timestampMs = System.currentTimeMillis()
+            )
+            existingList + newEntry
+        }
+
+        val sorted = NutriBioimpedanceAnalyzer.sortChronological(updatedList)
+        val updatedBioMap = currentAppState.bioimpedanceByProfile.toMutableMap()
+        updatedBioMap[profile.name] = sorted
+
+        // Nova medicao libera avaliacao de proposta (mas NUNCA altera a meta sozinha)
+        val updatedConfigs = currentAppState.profileConfigs.toMutableMap()
+        val cfg = currentConfigFor(profile)
+        updatedConfigs[profile.name] = cfg.copy(dismissedProposalForEntryId = null)
+
+        currentAppState = currentAppState.copy(
+            bioimpedanceByProfile = updatedBioMap,
+            profileConfigs = updatedConfigs
+        )
+        persistAndEmit(
+            statusMessage = if (existing != null) {
+                "Medicao de bioimpedancia atualizada"
+            } else {
+                "Nova bioimpedancia registrada (${NutriCalculator.formatDateBr(cleanDate)})"
+            }
+        )
+    }
+
+    fun deleteBioEntry(entryId: String) {
+        val profile = currentAppState.activeProfileId
+        val existingList = currentBioEntriesFor(profile)
+        val target = existingList.firstOrNull { it.id == entryId } ?: return
+        if (target.isBaseline) {
+            emitState(statusMessage = "A Linha de Base de 30/11/2026 nao pode ser excluida")
+            return
+        }
+        val filtered = existingList.filterNot { it.id == entryId }
+        val updatedBioMap = currentAppState.bioimpedanceByProfile.toMutableMap()
+        updatedBioMap[profile.name] = NutriBioimpedanceAnalyzer.sortChronological(filtered)
+        currentAppState = currentAppState.copy(bioimpedanceByProfile = updatedBioMap)
+        persistAndEmit(statusMessage = "Medicao de bioimpedancia removida")
+    }
+
+    /**
+     * Confirmacao manual obrigatoria: so altera a meta ativa do perfil quando o usuario
+     * toca explicitamente em "Aplicar Ajuste".
+     */
+    fun applyBioRecalibrationProposal() {
+        val state = _uiState.value
+        val proposal = state.bioProposal
+        if (!proposal.hasTargetAdjustment) return
+
+        val profile = state.activeProfileId
+        val cal = calendarProvider()
+        val todayKey = currentDateKey(cal)
+        val updatedConfigs = currentAppState.profileConfigs.toMutableMap()
+        val currentCfg = currentConfigFor(profile)
+        updatedConfigs[profile.name] = currentCfg.copy(
+            customTargetsOverride = proposal.suggestedTargets,
+            lastCalibrationDateKey = todayKey,
+            lastCalibrationNote = proposal.title,
+            dismissedProposalForEntryId = proposal.referenceMeasurementId
+        )
+        currentAppState = currentAppState.copy(profileConfigs = updatedConfigs)
+        persistAndEmit(
+            statusMessage = "Meta atualizada: ${NutriCalculator.formatInt(proposal.suggestedTargets.calories)} kcal"
+        )
+    }
+
+    /**
+     * Mantem a meta atual inalterada para a medicao mais recente.
+     */
+    fun dismissBioRecalibrationProposal() {
+        val state = _uiState.value
+        val profile = state.activeProfileId
+        val updatedConfigs = currentAppState.profileConfigs.toMutableMap()
+        val currentCfg = currentConfigFor(profile)
+        updatedConfigs[profile.name] = currentCfg.copy(
+            dismissedProposalForEntryId = state.bioProposal.referenceMeasurementId
+        )
+        currentAppState = currentAppState.copy(profileConfigs = updatedConfigs)
+        persistAndEmit(statusMessage = "Meta atual mantida sem alteracoes")
+    }
+
+    fun resetCustomTargetsToPlanDefault() {
+        val profile = currentAppState.activeProfileId
+        val updatedConfigs = currentAppState.profileConfigs.toMutableMap()
+        val currentCfg = currentConfigFor(profile)
+        updatedConfigs[profile.name] = currentCfg.copy(
+            customTargetsOverride = null,
+            lastCalibrationDateKey = null,
+            lastCalibrationNote = null
+        )
+        currentAppState = currentAppState.copy(profileConfigs = updatedConfigs)
+        persistAndEmit(statusMessage = "Meta restaurada ao padrao original do plano")
+    }
+
+    // --- HIDRATACAO / SUPLEMENTOS / RESET / BACKUP ---
 
     fun addWater(amountMl: Int) {
         if (amountMl <= 0) return
@@ -311,6 +708,7 @@ class NutriViewModel(
         updatedLogs[logKey] = NutriRepository.createEmptyLog(profile, todayKey, effectiveRoutine)
         currentAppState = currentAppState.copy(logsByProfileAndDate = updatedLogs)
         expandedMealIds.clear()
+        dismissedRebalanceEntryId = null
         persistAndEmit(statusMessage = "Dia atual resetado com sucesso")
     }
 
@@ -325,7 +723,8 @@ class NutriViewModel(
             balance = state.balance,
             resolvedMeals = state.resolvedMeals,
             activeSupplements = activeSupps,
-            completedSupplementIds = state.todayLog.completedSupplementIds
+            completedSupplementIds = state.todayLog.completedSupplementIds,
+            standaloneEatOutEntries = state.standaloneEatOutEntries
         )
     }
 
@@ -337,6 +736,7 @@ class NutriViewModel(
             onSuccess = { loaded ->
                 currentAppState = loaded
                 expandedMealIds.clear()
+                dismissedRebalanceEntryId = null
                 emitState(statusMessage = "Backup MAX NUTRI importado com sucesso")
                 Result.success(Unit)
             },
@@ -395,18 +795,26 @@ class NutriViewModel(
             ?: NutriPlansCatalog.defaultSupplementsFor(profileId)
     }
 
-    private fun currentTodayLog(): DailyNutriLog {
+    private fun currentBioEntriesFor(profileId: NutriProfileId): List<BioimpedanceEntry> {
+        val raw = currentAppState.bioimpedanceByProfile[profileId.name].orEmpty()
+        return if (raw.isEmpty()) {
+            listOf(NutriBioimpedanceAnalyzer.defaultBaselineFor(profileId))
+        } else {
+            NutriBioimpedanceAnalyzer.sortChronological(raw)
+        }
+    }
+
+    private fun currentTodayLog(profileId: NutriProfileId = currentAppState.activeProfileId): DailyNutriLog {
         val cal = calendarProvider()
         val todayKey = currentDateKey(cal)
-        val profile = currentAppState.activeProfileId
-        val config = currentConfigFor(profile)
+        val config = currentConfigFor(profileId)
         val effectiveRoutine = NutriCalculator.resolveRoutineMode(
             config.routineModeOverride,
             cal.get(Calendar.DAY_OF_WEEK)
         )
-        val logKey = NutriRepository.logKey(profile, todayKey)
+        val logKey = NutriRepository.logKey(profileId, todayKey)
         return currentAppState.logsByProfileAndDate[logKey]
-            ?: NutriRepository.createEmptyLog(profile, todayKey, effectiveRoutine)
+            ?: NutriRepository.createEmptyLog(profileId, todayKey, effectiveRoutine)
     }
 
     private fun buildUiState(statusMessage: String? = null): NutriUiState {
@@ -418,20 +826,25 @@ class NutriViewModel(
             config.routineModeOverride,
             cal.get(Calendar.DAY_OF_WEEK)
         )
-        val logKey = NutriRepository.logKey(profile, todayKey)
-        val todayLog = currentAppState.logsByProfileAndDate[logKey]
-            ?: NutriRepository.createEmptyLog(profile, todayKey, effectiveRoutine)
+        val todayLog = currentTodayLog(profile)
+        val outOfStockSet = currentAppState.outOfStockIngredientIds.toSet()
 
         val resolvedMeals = NutriCalculator.resolveMeals(
             profileId = profile,
             routineMode = effectiveRoutine,
             config = config,
-            log = todayLog
+            log = todayLog,
+            outOfStockIngredientIds = outOfStockSet
         )
+        val standaloneEntries = todayLog.eatOutEntries.filter { it.targetMealId.isNullOrBlank() }
+
+        val activeTargets = NutriBioimpedanceAnalyzer.activeTargetsFor(profile, config)
         val balance = NutriCalculator.calculateDailyBalance(
             profileId = profile,
             resolvedMeals = resolvedMeals,
-            waterMl = todayLog.waterMl
+            waterMl = todayLog.waterMl,
+            standaloneEatOutEntries = standaloneEntries,
+            targetsOverride = config.customTargetsOverride
         )
         val supplements = currentSupplementsFor(profile)
 
@@ -441,10 +854,50 @@ class NutriViewModel(
             .values
             .sortedByDescending { it.dateKey }
             .take(NutriRepository.MAX_HISTORY_DAYS_PER_PROFILE)
-            .map { log -> NutriCalculator.buildHistorySummary(log, config) }
+            .map { log -> NutriCalculator.buildHistorySummary(log, config, outOfStockSet) }
+
+        val esnaiderConfig = currentConfigFor(NutriProfileId.ESNAIDER)
+        val alyneTodayLog = currentTodayLog(NutriProfileId.ALYNE)
+        val shoppingList = NutriShoppingListGenerator.generate(
+            shoppingConfig = currentAppState.shoppingConfig,
+            esnaiderConfig = esnaiderConfig,
+            alyneBreakfastCoffee = alyneTodayLog.alyneBreakfastSkimMilkCoffee,
+            alyneDinnerCoffee = alyneTodayLog.alyneDinnerSkimMilkCoffee,
+            outOfStockIngredientIds = outOfStockSet
+        )
+
+        val latestEntry = todayLog.eatOutEntries.lastOrNull()
+        val latestRebalance = if (latestEntry != null && latestEntry.id != dismissedRebalanceEntryId) {
+            latestEntry.rebalanceRecommendation
+        } else {
+            null
+        }
+
+        // Fase 3: Bioimpedancia + Recalibragem Assistida
+        val bioEntries = currentBioEntriesFor(profile)
+        val bioBaseline = bioEntries.firstOrNull { it.isBaseline }
+            ?: NutriBioimpedanceAnalyzer.defaultBaselineFor(profile)
+        val bioLatest = bioEntries.lastOrNull() ?: bioBaseline
+        val bioPrevious = if (bioEntries.size >= 2) bioEntries[bioEntries.size - 2] else null
+        val bioDeltaBaseline = if (bioLatest.id != bioBaseline.id) {
+            NutriBioimpedanceAnalyzer.computeDelta(bioBaseline, bioLatest)
+        } else {
+            null
+        }
+        val bioDeltaPrevious = bioPrevious?.let { prev ->
+            NutriBioimpedanceAnalyzer.computeDelta(prev, bioLatest)
+        }
+        val bioProposal = NutriBioimpedanceAnalyzer.analyze(
+            profileId = profile,
+            entries = bioEntries,
+            currentTargets = activeTargets
+        )
+        val isProposalPending = bioProposal.hasTargetAdjustment &&
+            config.dismissedProposalForEntryId != bioProposal.referenceMeasurementId
 
         return NutriUiState(
             activeTab = activeTab,
+            activeHistorySubTab = activeHistorySubTab,
             todayDateKey = todayKey,
             activeProfileId = profile,
             profileConfig = config,
@@ -455,6 +908,17 @@ class NutriViewModel(
             balance = balance,
             supplements = supplements,
             historyDays = historyLogs,
+            outOfStockIngredientIds = outOfStockSet,
+            shoppingList = shoppingList,
+            standaloneEatOutEntries = standaloneEntries,
+            latestRebalanceRecommendation = latestRebalance,
+            bioEntries = bioEntries,
+            bioBaseline = bioBaseline,
+            bioLatest = bioLatest,
+            bioDeltaFromBaseline = bioDeltaBaseline,
+            bioDeltaFromPrevious = bioDeltaPrevious,
+            bioProposal = bioProposal,
+            isBioProposalActionPending = isProposalPending,
             statusMessage = statusMessage
         )
     }

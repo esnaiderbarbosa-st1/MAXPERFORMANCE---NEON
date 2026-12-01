@@ -290,6 +290,7 @@ fun OfflineSubstitutionModal(
     activeSubstitutions: Map<String, com.example.nutri.models.ItemSubstitution>,
     onApplySubstitution: (originalItem: FoodItem, replacement: SubstitutionFood) -> Unit,
     onClearSubstitution: (itemId: String) -> Unit,
+    onOpenEatOutForMeal: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val substitutableOriginals = remember(meal) {
@@ -519,6 +520,33 @@ fun OfflineSubstitutionModal(
                                 }
                             }
                         }
+                    }
+                }
+
+                if (onOpenEatOutForMeal != null) {
+                    HorizontalDivider(color = NutriColors.Border)
+                    OutlinedButton(
+                        onClick = onOpenEatOutForMeal,
+                        border = BorderStroke(1.dp, NutriColors.FatAmber.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_sub_modal_eat_out")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Restaurant,
+                            contentDescription = "Comi fora ou self-service nesta refeicao",
+                            tint = NutriColors.FatAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "COMI FORA / SELF-SERVICE NESTA REFEICAO",
+                            color = NutriColors.FatAmber,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black
+                        )
                     }
                 }
             }

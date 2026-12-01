@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.UploadFile
@@ -65,13 +65,15 @@ fun NutriConfigScreen(
     onSetRoutineOverride: (RoutineModeOverride) -> Unit,
     onSetWholeMilkOpen: (Boolean) -> Unit,
     onToggleAlyneCoffee: (isBreakfast: Boolean, enabled: Boolean) -> Unit,
+    onToggleOutOfStock: (String) -> Unit,
     onExportJson: () -> String,
     onImportJson: (String) -> Result<Unit>,
     onResetToday: () -> Unit
 ) {
     val context = LocalContext.current
     var showResetConfirm by remember { mutableStateOf(false) }
-    var backupDialogMode by remember { mutableStateOf<String?>(null) } // "EXPORT" | "IMPORT"
+    var showQuickStockModal by remember { mutableStateOf(false) }
+    var backupDialogMode by remember { mutableStateOf<String?>(null) }
     var exportedJsonCache by remember { mutableStateOf("") }
 
     val exportFileLauncher = rememberLauncherForActivityResult(
@@ -277,7 +279,51 @@ fun NutriConfigScreen(
             }
         }
 
-        // 3. Backup Local JSON (Exportar / Importar)
+        // 3. Controle Sem Estoque (Atalho Config)
+        item(key = "cfg_out_of_stock") {
+            val oosCount = uiState.outOfStockIngredientIds.size
+            ConfigSectionCard(title = "CONTROLE DE ESTOQUE DA CASA") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (oosCount > 0) {
+                            "$oosCount ingrediente(s) marcado(s) como Sem Estoque. Eles ficam sinalizados no cardapio e no topo da Lista de Feira."
+                        } else {
+                            "Nenhum ingrediente em falta no momento. Marque itens em falta para priorizar alternativas na aba Hoje."
+                        },
+                        color = NutriColors.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    OutlinedButton(
+                        onClick = { showQuickStockModal = true },
+                        border = BorderStroke(
+                            1.dp,
+                            if (oosCount > 0) NutriColors.FatAmber else NutriColors.Border
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_config_manage_stock")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Inventory2,
+                            contentDescription = "Gerenciar Sem Estoque",
+                            tint = if (oosCount > 0) NutriColors.FatAmber else NutriColors.TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "GERENCIAR SEM ESTOQUE ($oosCount)",
+                            color = if (oosCount > 0) NutriColors.FatAmber else NutriColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Backup Local JSON (Exportar / Importar)
         item(key = "cfg_backup") {
             ConfigSectionCard(title = "BACKUP LOCAL OFFLINE (JSON)") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -363,12 +409,12 @@ fun NutriConfigScreen(
             }
         }
 
-        // 4. Resetar Dia Atual
+        // 5. Resetar Dia Atual
         item(key = "cfg_reset_today") {
             ConfigSectionCard(title = "REINICIAR DIA ATUAL") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Limpa checks de refeicoes, agua, substituicoes e suplementos marcados hoje para ${uiState.activeProfileId.displayName}. O historico de dias anteriores permanece preservado.",
+                        text = "Limpa checks de refeicoes, agua, substituicoes, self-service e suplementos marcados hoje para ${uiState.activeProfileId.displayName}. O historico de dias anteriores permanece preservado.",
                         color = NutriColors.TextSecondary,
                         fontSize = 11.sp
                     )
@@ -398,6 +444,14 @@ fun NutriConfigScreen(
                 }
             }
         }
+    }
+
+    if (showQuickStockModal) {
+        QuickOutOfStockModal(
+            outOfStockIngredientIds = uiState.outOfStockIngredientIds,
+            onToggleOutOfStock = onToggleOutOfStock,
+            onDismiss = { showQuickStockModal = false }
+        )
     }
 
     if (showResetConfirm) {
