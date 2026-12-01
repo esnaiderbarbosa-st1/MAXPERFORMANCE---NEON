@@ -1273,6 +1273,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ScaffoldContent(screen: AppScreen, viewModel: MainViewModel, modifier: Modifier = Modifier) {
     val appMode by viewModel.appMode.collectAsState()
+    if (appMode == AppMode.NUTRITION) {
+        com.example.nutri.ui.NutriRootScreen(
+            currentAppMode = appMode,
+            onAppModeSelected = { viewModel.setAppMode(it) },
+            modifier = modifier
+        )
+        return
+    }
     // Wrap active screen with padding modifier so it respects bar heights and uses the premium MaxBackground
     com.example.ui.components.MaxBackground(modifier = modifier.customViewForScrollCapture()) {
         AnimatedContent(

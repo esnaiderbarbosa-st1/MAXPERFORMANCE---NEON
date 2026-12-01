@@ -34,8 +34,10 @@ fun AppModeSegmentedToggle(
     onModeSelected: (AppMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isBodybuilding = currentMode == AppMode.BODYBUILDING
     val isRunning = currentMode == AppMode.RUNNING
+    val isBodybuilding = currentMode == AppMode.BODYBUILDING
+    val isNutrition = currentMode == AppMode.NUTRITION
+    val nutriAccent = Color(0xFF10B981)
 
     Box(
         modifier = modifier
@@ -50,42 +52,7 @@ fun AppModeSegmentedToggle(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Musculação Button
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(50.dp))
-                    .background(if (isBodybuilding) com.example.ui.theme.RunColors.border else Color.Transparent)
-                    .clickable {
-                        if (!isBodybuilding) {
-                            com.example.utils.AudioSynth.playTickSound()
-                            onModeSelected(AppMode.BODYBUILDING)
-                        }
-                    }
-                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                    .testTag("toggle_mode_bodybuilding"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Musculação",
-                    fontSize = 11.sp,
-                    fontWeight = if (isBodybuilding) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isBodybuilding) Color.White else com.example.ui.theme.RunColors.textSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Indicador Circular de 7dp
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (isBodybuilding) Primary else com.example.ui.theme.RunColors.brand)
-            )
-
-            // Corrida Button
+            // MAX RUN
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -97,19 +64,86 @@ fun AppModeSegmentedToggle(
                             onModeSelected(AppMode.RUNNING)
                         }
                     }
-                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                    .padding(horizontal = 7.dp, vertical = 6.dp)
                     .testTag("toggle_mode_running"),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Corrida",
-                    fontSize = 11.sp,
+                    text = "MAX RUN",
+                    fontSize = 10.sp,
                     fontWeight = if (isRunning) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isRunning) Color.White else com.example.ui.theme.RunColors.textSecondary,
+                    color = if (isRunning) com.example.ui.theme.RunColors.brandText else com.example.ui.theme.RunColors.textSecondary,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            // MAX GYM
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(if (isBodybuilding) com.example.ui.theme.RunColors.border else Color.Transparent)
+                    .clickable {
+                        if (!isBodybuilding) {
+                            com.example.utils.AudioSynth.playTickSound()
+                            onModeSelected(AppMode.BODYBUILDING)
+                        }
+                    }
+                    .padding(horizontal = 7.dp, vertical = 6.dp)
+                    .testTag("toggle_mode_bodybuilding"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "MAX GYM",
+                    fontSize = 10.sp,
+                    fontWeight = if (isBodybuilding) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isBodybuilding) Primary else com.example.ui.theme.RunColors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // MAX NUTRI
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(if (isNutrition) nutriAccent.copy(alpha = 0.22f) else Color.Transparent)
+                    .clickable {
+                        if (!isNutrition) {
+                            com.example.utils.AudioSynth.playTickSound()
+                            onModeSelected(AppMode.NUTRITION)
+                        }
+                    }
+                    .padding(horizontal = 7.dp, vertical = 6.dp)
+                    .testTag("toggle_mode_nutrition"),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isNutrition) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(nutriAccent)
+                        )
+                    }
+                    Text(
+                        text = "MAX NUTRI",
+                        fontSize = 10.sp,
+                        fontWeight = if (isNutrition) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isNutrition) nutriAccent else com.example.ui.theme.RunColors.textSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

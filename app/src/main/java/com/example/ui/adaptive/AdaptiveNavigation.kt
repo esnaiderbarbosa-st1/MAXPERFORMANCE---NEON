@@ -51,6 +51,13 @@ fun AdaptiveNavigation(
     val appMode by viewModel.appMode.collectAsState()
     val isRunningHudActive by viewModel.isRunningHudActive.collectAsState()
 
+    if (appMode == AppMode.NUTRITION) {
+        Box(modifier = modifier.fillMaxSize()) {
+            content(PaddingValues(0.dp))
+        }
+        return
+    }
+
     val showRunningProgramsCatalog by viewModel.showRunningProgramsCatalog.collectAsState()
 
     val navItems = if (appMode == AppMode.BODYBUILDING) {
