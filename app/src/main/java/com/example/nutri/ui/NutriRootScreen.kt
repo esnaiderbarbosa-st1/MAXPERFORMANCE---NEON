@@ -11,10 +11,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,7 +50,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,7 +59,9 @@ import com.example.data.model.AppMode
 import com.example.nutri.models.NutriProfileId
 import com.example.nutri.models.NutriTab
 import com.example.nutri.viewmodel.NutriViewModel
-import com.example.ui.components.AppModeSegmentedToggle
+import com.example.ui.theme.Primary
+import com.example.ui.theme.RunColors
+import com.example.utils.AudioSynth
 
 /**
  * Raiz isolada do modulo MAX NUTRI (Fase 1 + Fase 2 - 100% Offline).
@@ -108,7 +112,7 @@ fun NutriRootScreen(
                     .fillMaxWidth()
                     .background(NutriColors.Background)
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -116,55 +120,47 @@ fun NutriRootScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "MAX NUTRI",
-                            color = NutriColors.AccentBright,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Black,
-                            fontStyle = FontStyle.Italic,
-                            letterSpacing = 0.6.sp
-                        )
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50.dp))
-                                .background(NutriColors.SurfaceElevated)
-                                .border(1.dp, NutriColors.Border, RoundedCornerShape(50.dp))
-                                .clickable {
-                                    val next = if (uiState.activeProfileId == NutriProfileId.ESNAIDER) {
-                                        NutriProfileId.ALYNE
-                                    } else {
-                                        NutriProfileId.ESNAIDER
-                                    }
-                                    nutriViewModel.selectProfile(next)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                                .testTag("nutri_header_profile_pill"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = "Alternar perfil ativo",
-                                tint = NutriColors.AccentBright,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = uiState.activeProfileId.displayName,
-                                color = NutriColors.TextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    AppModeSegmentedToggle(
+                    NutriHeaderModeToggle(
                         currentMode = currentAppMode,
                         onModeSelected = onAppModeSelected
                     )
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50.dp))
+                            .background(NutriColors.SurfaceElevated)
+                            .border(1.dp, NutriColors.Border, RoundedCornerShape(50.dp))
+                            .clickable {
+                                val next = if (uiState.activeProfileId == NutriProfileId.ESNAIDER) {
+                                    NutriProfileId.ALYNE
+                                } else {
+                                    NutriProfileId.ESNAIDER
+                                }
+                                nutriViewModel.selectProfile(next)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("nutri_header_profile_pill"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "Alternar perfil ativo",
+                            tint = NutriColors.AccentBright,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = uiState.activeProfileId.displayName,
+                            color = NutriColors.TextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 HorizontalDivider(color = NutriColors.Border, thickness = 1.dp)
             }
@@ -305,3 +301,106 @@ fun NutriRootScreen(
         }
     }
 }
+
+@Composable
+private fun NutriHeaderModeToggle(
+    currentMode: AppMode,
+    onModeSelected: (AppMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isRunning = currentMode == AppMode.RUNNING
+    val isBodybuilding = currentMode == AppMode.BODYBUILDING
+    val isNutrition = currentMode == AppMode.NUTRITION
+    val nutriAccent = NutriColors.Accent
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50.dp))
+            .background(RunColors.surface)
+            .border(1.dp, RunColors.border, RoundedCornerShape(50.dp))
+            .padding(2.dp)
+            .testTag("app_mode_toggle")
+    ) {
+        Row(
+            modifier = Modifier.height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(if (isRunning) RunColors.border else Color.Transparent)
+                    .clickable {
+                        if (!isRunning) {
+                            AudioSynth.playTickSound()
+                            onModeSelected(AppMode.RUNNING)
+                        }
+                    }
+                    .padding(horizontal = 7.dp, vertical = 6.dp)
+                    .testTag("toggle_mode_running"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "MAX RUN",
+                    fontSize = 10.sp,
+                    fontWeight = if (isRunning) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isRunning) RunColors.brandText else RunColors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(if (isBodybuilding) RunColors.border else Color.Transparent)
+                    .clickable {
+                        if (!isBodybuilding) {
+                            AudioSynth.playTickSound()
+                            onModeSelected(AppMode.BODYBUILDING)
+                        }
+                    }
+                    .padding(horizontal = 7.dp, vertical = 6.dp)
+                    .testTag("toggle_mode_bodybuilding"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "MAX GYM",
+                    fontSize = 10.sp,
+                    fontWeight = if (isBodybuilding) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isBodybuilding) Primary else RunColors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50.dp))
+                    .background(if (isNutrition) nutriAccent.copy(alpha = 0.22f) else Color.Transparent)
+                    .clickable {
+                        if (!isNutrition) {
+                            AudioSynth.playTickSound()
+                            onModeSelected(AppMode.NUTRITION)
+                        }
+                    }
+                    .padding(horizontal = 7.dp, vertical = 6.dp)
+                    .testTag("toggle_mode_nutrition"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "MAX NUTRI",
+                    fontSize = 10.sp,
+                    fontWeight = if (isNutrition) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isNutrition) nutriAccent else RunColors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
