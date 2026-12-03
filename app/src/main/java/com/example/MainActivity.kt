@@ -1309,8 +1309,6 @@ fun ScaffoldContent(screen: AppScreen, viewModel: MainViewModel, modifier: Modif
                 AppScreen.LIBRARY -> LibraryScreen(viewModel = viewModel)
                 AppScreen.PROFILE -> ProfileScreen(viewModel = viewModel)
                 AppScreen.CARDIO -> CardioScreen(viewModel = viewModel)
-                AppScreen.SOCIAL, AppScreen.CLASSROOM -> HomeScreen(viewModel = viewModel)
-                AppScreen.CREATOR -> WorkoutScreen(viewModel = viewModel) // handoff internally handled
                 AppScreen.CONCLUIDO -> CompletedWorkoutScreen(viewModel = viewModel)
                 AppScreen.DIARIO -> RunningHistoryScreen(viewModel = viewModel)
                 AppScreen.BETA_LAB -> if (com.example.BuildConfig.DEBUG) {

@@ -45,24 +45,26 @@ fun calculateRealSplits(
     var splitAccumMs = 0.0
 
     var prevPoint = sortedPoints.first()
+    var maxDistanceSeen = prevPoint.distanceMeters
 
     for (i in 1 until sortedPoints.size) {
         val currPoint = sortedPoints[i]
 
         if (onlyMainBlock && (!prevPoint.isMainBlock || !currPoint.isMainBlock)) {
+            maxDistanceSeen = maxOf(maxDistanceSeen, currPoint.distanceMeters)
             prevPoint = currPoint
             continue
         }
 
-        val deltaMs = currPoint.timestampMs - prevPoint.timestampMs
-        if (deltaMs <= 0L) {
-            if (currPoint.distanceMeters >= prevPoint.distanceMeters) {
-                prevPoint = currPoint
-            }
+        val deltaMs = (currPoint.timestampMs - prevPoint.timestampMs).coerceAtLeast(0L)
+        val segDist = (currPoint.distanceMeters - maxDistanceSeen).coerceAtLeast(0.0)
+        maxDistanceSeen = maxOf(maxDistanceSeen, currPoint.distanceMeters)
+
+        if (deltaMs == 0L && segDist <= 0.0) {
+            prevPoint = currPoint
             continue
         }
 
-        val segDist = (currPoint.distanceMeters - prevPoint.distanceMeters).coerceAtLeast(0.0)
         val isPauseGap = (deltaMs >= PAUSE_MIN_DURATION_MS && segDist <= PAUSE_MAX_DISPLACEMENT_METERS) ||
             (deltaMs >= SLOW_PAUSE_MIN_DURATION_MS && (segDist / (deltaMs / 1000.0)) < SLOW_PAUSE_MAX_SPEED_MPS)
         if (isPauseGap) {

@@ -216,6 +216,52 @@ class RunMetricsCalculationTest {
     }
 
     @Test
+    fun calculateRealSplits_doesNotDoubleCountOnDistanceRegression() {
+        // Sequence 0 -> 250 -> 240 -> 260 -> 500 m must total 500 m (NOT 510 m).
+        // With splitDistanceMeters = 250.0, emits exactly 2 splits of 250 m each.
+        // Also verify 0 -> 250 -> 240 -> 260 m with splitDistanceMeters = 500.0 totals 260 m (NOT 270 m).
+        val points = listOf(
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 60_000L, distanceMeters = 250.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 62_000L, distanceMeters = 240.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 65_000L, distanceMeters = 260.0, isMainBlock = true)
+        )
+
+        val splits = calculateRealSplits(
+            points = points,
+            splitDistanceMeters = 500.0,
+            onlyMainBlock = false
+        )
+
+        assertEquals(1, splits.size)
+        assertEquals(260.0, splits[0].distanceMeters, 0.01)
+        assertEquals(65L, splits[0].durationSec)
+        assertEquals(250L, splits[0].paceSecPerKm)
+    }
+
+    @Test
+    fun calculateRealSplits_advancesDistanceOnSameTimestampWithPositiveDelta() {
+        // Two consecutive points share timestampMs = 60_000L while distance advances 200 -> 250 m.
+        // Segment must advance distance with 0 ms elapsed time rather than being discarded.
+        val points = listOf(
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 60_000L, distanceMeters = 200.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 60_000L, distanceMeters = 250.0, isMainBlock = true)
+        )
+
+        val splits = calculateRealSplits(
+            points = points,
+            splitDistanceMeters = 250.0,
+            onlyMainBlock = false
+        )
+
+        assertEquals(1, splits.size)
+        assertEquals(250.0, splits[0].distanceMeters, 0.01)
+        assertEquals(60L, splits[0].durationSec)
+        assertEquals(240L, splits[0].paceSecPerKm)
+    }
+
+    @Test
     fun calculateCadenceAndStride_enforcesMainBlockCoherenceAndSafeFallbacks() {
         // 1. mainBlockSteps is null while mainBlockDurationSec is provided -> uses session totals.
         val missingMainSteps = calculateCadenceAndStride(

@@ -2409,13 +2409,12 @@ fun WorkoutScreen(viewModel: MainViewModel) {
 @Composable
 private fun WorkoutScreenContent(viewModel: MainViewModel) {
     val workoutsList by viewModel.workouts.collectAsState()
-    val activeScreenFlow by viewModel.activeScreen.collectAsState()
     val subTabSelected by viewModel.workoutsSubTab.collectAsState()
 
     var showCreator by remember { mutableStateOf(false) }
     var showExerciseLib by remember { mutableStateOf(false) }
 
-    if (activeScreenFlow == AppScreen.CREATOR || showCreator) {
+    if (showCreator) {
         WorkoutCreatorScreen(
             viewModel = viewModel,
             onDismiss = { 
