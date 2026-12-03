@@ -50,7 +50,8 @@ object WorkoutMetricsCalculator {
         totalElapsedSec: Int,
         totalMeasuredDistanceMeters: Double,
         splitIntervalKm: Float, // 0.25f, 0.5f, 1.0f, ou -1.0f para "por bloco"
-        userWeightKg: Float? = null
+        userWeightKg: Float? = null,
+        gpsPoints: List<com.example.maxrun.GpsTrackPoint> = emptyList()
     ): WorkoutMetricsResult {
         val blocks = plan?.blocks ?: emptyList()
         
@@ -127,59 +128,92 @@ object WorkoutMetricsCalculator {
         val walkDist = walkSummaries.sumOf { it.distanceMeters }
         val recuperationPace = if (walkDist > 1.0 && walkDuration > 0) ((walkDuration * 1000.0) / walkDist).toInt() else null
 
-        // PARCIAIS
+        // PARCIAIS: usa timestamps/pontos reais do GPS via RunMetricsCalculator;
+        // mantem fallback de media global apenas quando a lista de pontos GPS esta vazia (ex.: esteira/indoor)
         val partials = mutableListOf<PartialSplit>()
         if (splitIntervalKm > 0f && cargaDist > 0.0) {
-            val intervalMeters = (splitIntervalKm * 1000.0).toDouble()
-            var currentDist = 0.0
-            var currentSec = 0.0
-            var splitIndex = 1
-
-            val totalDistSoFar = cargaDist.coerceAtLeast(1.0)
-            val totalSecSoFar = cargaDuration.coerceAtLeast(1)
-
-            var targetDist = intervalMeters
-            while (targetDist <= totalDistSoFar + 1.0) {
-                val segmentDist = minOf(intervalMeters, totalDistSoFar - currentDist)
-                if (segmentDist <= 0.0) break
-                val segmentSec = (segmentDist / totalDistSoFar) * totalSecSoFar
-                val pSec = if (segmentDist > 1.0 && segmentSec > 0.0) ((segmentSec * 1000.0) / segmentDist).toInt() else null
-
-                val title = if (splitIntervalKm >= 1f) {
-                    "${splitIndex},0 km"
-                } else if (splitIntervalKm == 0.5f) {
-                    String.format(java.util.Locale.US, "%.1f km", splitIndex * 0.5f)
-                } else {
-                    String.format(java.util.Locale.US, "%.2f km", splitIndex * 0.25f)
-                }
-
-                partials.add(
-                    PartialSplit(
-                        title = title,
-                        durationSec = segmentSec.toInt(),
-                        distanceMeters = segmentDist,
-                        paceSecPerKm = pSec
-                    )
+            val intervalMeters = (splitIntervalKm * 1000.0)
+            val realSplits = if (gpsPoints.size >= 2) {
+                com.example.maxrun.calculateRealSplits(
+                    points = gpsPoints,
+                    splitDistanceMeters = intervalMeters,
+                    onlyMainBlock = false
                 )
-
-                currentDist += segmentDist
-                currentSec += segmentSec
-                splitIndex++
-                targetDist += intervalMeters
+            } else {
+                emptyList()
             }
 
-            if (currentDist < totalDistSoFar - 5.0 && totalDistSoFar - currentDist > 10.0) {
-                val remDist = totalDistSoFar - currentDist
-                val remSec = totalSecSoFar - currentSec
-                val pSec = if (remDist > 1.0 && remSec > 0.0) ((remSec * 1000.0) / remDist).toInt() else null
-                partials.add(
-                    PartialSplit(
-                        title = String.format(java.util.Locale.US, "%.2f km", totalDistSoFar / 1000.0),
-                        durationSec = remSec.toInt(),
-                        distanceMeters = remDist,
-                        paceSecPerKm = pSec
+            if (realSplits.isNotEmpty()) {
+                var accumMeters = 0.0
+                for (sr in realSplits) {
+                    accumMeters += sr.distanceMeters
+                    val isFullSplit = kotlin.math.abs(sr.distanceMeters - intervalMeters) <= 5.0
+                    val title = when {
+                        !isFullSplit -> String.format(java.util.Locale.US, "%.2f km", accumMeters / 1000.0)
+                        splitIntervalKm >= 1f -> "${sr.index},0 km"
+                        splitIntervalKm == 0.5f -> String.format(java.util.Locale.US, "%.1f km", sr.index * 0.5f)
+                        else -> String.format(java.util.Locale.US, "%.2f km", sr.index * 0.25f)
+                    }
+                    partials.add(
+                        PartialSplit(
+                            title = title,
+                            durationSec = sr.durationSec.toInt(),
+                            distanceMeters = sr.distanceMeters,
+                            paceSecPerKm = sr.paceSecPerKm.toInt().takeIf { it > 0 }
+                        )
                     )
-                )
+                }
+            } else if (gpsPoints.isEmpty()) {
+                var currentDist = 0.0
+                var currentSec = 0.0
+                var splitIndex = 1
+
+                val totalDistSoFar = cargaDist.coerceAtLeast(1.0)
+                val totalSecSoFar = cargaDuration.coerceAtLeast(1)
+
+                var targetDist = intervalMeters
+                while (targetDist <= totalDistSoFar + 1.0) {
+                    val segmentDist = minOf(intervalMeters, totalDistSoFar - currentDist)
+                    if (segmentDist <= 0.0) break
+                    val segmentSec = (segmentDist / totalDistSoFar) * totalSecSoFar
+                    val pSec = if (segmentDist > 1.0 && segmentSec > 0.0) ((segmentSec * 1000.0) / segmentDist).toInt() else null
+
+                    val title = if (splitIntervalKm >= 1f) {
+                        "${splitIndex},0 km"
+                    } else if (splitIntervalKm == 0.5f) {
+                        String.format(java.util.Locale.US, "%.1f km", splitIndex * 0.5f)
+                    } else {
+                        String.format(java.util.Locale.US, "%.2f km", splitIndex * 0.25f)
+                    }
+
+                    partials.add(
+                        PartialSplit(
+                            title = title,
+                            durationSec = segmentSec.toInt(),
+                            distanceMeters = segmentDist,
+                            paceSecPerKm = pSec
+                        )
+                    )
+
+                    currentDist += segmentDist
+                    currentSec += segmentSec
+                    splitIndex++
+                    targetDist += intervalMeters
+                }
+
+                if (currentDist < totalDistSoFar - 5.0 && totalDistSoFar - currentDist > 10.0) {
+                    val remDist = totalDistSoFar - currentDist
+                    val remSec = totalSecSoFar - currentSec
+                    val pSec = if (remDist > 1.0 && remSec > 0.0) ((remSec * 1000.0) / remDist).toInt() else null
+                    partials.add(
+                        PartialSplit(
+                            title = String.format(java.util.Locale.US, "%.2f km", totalDistSoFar / 1000.0),
+                            durationSec = remSec.toInt(),
+                            distanceMeters = remDist,
+                            paceSecPerKm = pSec
+                        )
+                    )
+                }
             }
         } else if (splitIntervalKm <= 0f) {
             for (bs in blockSummaries) {

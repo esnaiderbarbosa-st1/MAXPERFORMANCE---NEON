@@ -483,20 +483,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 currentSession.advancedMetrics?.efficiencyFactorMeterPerBeat
             }
 
+            val totalSessionDurationSec = currentSession.durationSec.coerceAtLeast(effectiveDurationSec)
             val resolvedSteps = totalSteps?.takeIf { it > 0 }
                 ?: if (avgCadenceSpm != null && avgCadenceSpm > 0) {
-                    kotlin.math.round(avgCadenceSpm * (effectiveDurationSec / 60f)).toInt()
+                    kotlin.math.round(avgCadenceSpm * (totalSessionDurationSec / 60f)).toInt()
                 } else null
+
+            val calcCadenceStride = if (resolvedSteps != null && resolvedSteps > 0) {
+                com.example.maxrun.calculateCadenceAndStride(
+                    totalSteps = resolvedSteps,
+                    totalDurationSec = totalSessionDurationSec.toLong(),
+                    mainBlockSteps = null,
+                    mainBlockDurationSec = if (hasMainRunIsolation) effectiveDurationSec.toLong() else null,
+                    totalDistanceMeters = newTotalDistanceMeters.toDouble(),
+                    maxWindowCadencePpm = null,
+                    maxWindowStrideCm = null
+                )
+            } else null
 
             val resolvedCadence = avgCadenceSpm?.takeIf { it in 80..230 }
-                ?: if (resolvedSteps != null && effectiveDurationSec > 0) {
-                    kotlin.math.round(resolvedSteps / (effectiveDurationSec / 60f)).toInt()
-                } else null
+                ?: calcCadenceStride?.avgCadencePpm?.takeIf { it in 80..230 }
 
             val resolvedStrideCm = avgStrideCm?.takeIf { it in 40..220 }
-                ?: if (resolvedSteps != null && resolvedSteps > 0) {
-                    kotlin.math.round((newEffectiveDistMeters * 100.0) / resolvedSteps.toDouble()).toInt()
-                } else null
+                ?: calcCadenceStride?.avgStrideCm?.takeIf { it in 40..220 }
 
             val existingAdv = currentSession.advancedMetrics ?: com.example.data.model.AdvancedRunningMetrics()
             val updatedAdv = existingAdv.copy(

@@ -66,8 +66,15 @@ object SessionReportBitmapGenerator {
         val routePointItems = resolveSessionRoutePointsWithPhases(session, gpsPoints)
         val dossier = com.example.data.model.buildRunPhysiologyDossier(session, userProfile, gpsPoints)
 
-        // 1. Determina lista efetiva de splits conforme o seletor ativo
-        val effectiveSplits: List<RecordedKmSplit> = if (recordedSplits.isNotEmpty() && recordedSplits.any { it.durationSec > 0 }) {
+        // 1. Determina lista efetiva de splits conforme o seletor ativo (1 km Principal filtra estritamente bloco principal via RunMetricsCalculator)
+        val effectiveSplits: List<RecordedKmSplit> = if (splitSelectorMode == SplitSelectorMode.ONE_KM_MAIN) {
+            val mainOnlySplits = buildSplitsForMode(session, SplitSelectorMode.ONE_KM_MAIN, gpsPoints)
+            if (mainOnlySplits.isNotEmpty()) {
+                mainOnlySplits
+            } else {
+                recordedSplits.filter { it.durationSec > 0 }
+            }
+        } else if (recordedSplits.isNotEmpty() && recordedSplits.any { it.durationSec > 0 }) {
             recordedSplits
         } else {
             buildSplitsForMode(session, splitSelectorMode, gpsPoints)
@@ -519,13 +526,31 @@ object SessionReportBitmapGenerator {
             Pair("${dossier.totalCaloriesKcal} kcal", "Total Kcal (${dossier.activeCaloriesKcal} ativas)")
         }
 
-        val cadenceDisplayText = if (dossier.avgCadenceSpm > 0) {
-            val maxStr = if (dossier.maxCadenceSpm > 0) "${dossier.maxCadenceSpm}" else "--"
-            "${dossier.avgCadenceSpm}/$maxStr ppm"
+        val watchStepsForCard = session.advancedMetrics?.watchSyncedSteps?.takeIf { it > 0 }
+            ?: dossier.totalStepsWithWarmup.takeIf { it > 0 }
+            ?: dossier.totalSteps
+        val cardCadenceStride = com.example.maxrun.calculateCadenceAndStride(
+            totalSteps = watchStepsForCard,
+            totalDurationSec = session.durationSec.toLong().coerceAtLeast(1L),
+            mainBlockSteps = null,
+            mainBlockDurationSec = session.mainRunDurationSec?.takeIf { it > 0 }?.toLong(),
+            totalDistanceMeters = session.distanceMeters.coerceAtLeast(session.mainRunDistanceMeters ?: 0).toDouble(),
+            maxWindowCadencePpm = dossier.maxCadenceSpm.takeIf { it > 0 && it != dossier.avgCadenceSpm },
+            maxWindowStrideCm = dossier.maxStrideLengthCm.takeIf { it > 0 && it != dossier.avgStrideLengthCm },
+            mainBlockDistanceMeters = session.mainRunDistanceMeters?.takeIf { it > 0 }?.toDouble()
+        )
+        val resolvedAvgCadence = dossier.avgCadenceSpm.takeIf { it > 0 } ?: cardCadenceStride.avgCadencePpm
+        val resolvedMaxCadence = cardCadenceStride.maxCadencePpm
+        val resolvedAvgStride = dossier.avgStrideLengthCm.takeIf { it > 0 } ?: cardCadenceStride.avgStrideCm
+        val resolvedMaxStride = cardCadenceStride.maxStrideCm
+
+        val cadenceDisplayText = if (resolvedAvgCadence != null && resolvedAvgCadence > 0) {
+            val maxStr = if (resolvedMaxCadence != null && resolvedMaxCadence > 0) "$resolvedMaxCadence" else "--"
+            "$resolvedAvgCadence/$maxStr ppm"
         } else "--"
-        val strideDisplayText = if (dossier.avgStrideLengthCm > 0) {
-            val maxStr = if (dossier.maxStrideLengthCm > 0) "${dossier.maxStrideLengthCm}" else "--"
-            "${dossier.avgStrideLengthCm}/$maxStr cm"
+        val strideDisplayText = if (resolvedAvgStride != null && resolvedAvgStride > 0) {
+            val maxStr = if (resolvedMaxStride != null && resolvedMaxStride > 0) "$resolvedMaxStride" else "--"
+            "$resolvedAvgStride/$maxStr cm"
         } else "--"
         val vitalityDisplayText = if (dossier.vitalityScoreGain > 0) "+${dossier.vitalityScoreGain} Vitalidade" else "--"
         val stepsDisplayText = if (dossier.totalSteps > 0) "${dossier.totalSteps} passos" else "--"

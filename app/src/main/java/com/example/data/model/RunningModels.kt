@@ -1942,6 +1942,133 @@ fun computeCoherent5ZoneDistribution(
  * Elimina ciclos sintéticos de pace (`index % 3`) e escadinhas artificiais de `+2 bpm`, mantendo
  * ZERO diferença de arredondamento entre PACE e TEMPO.
  */
+/**
+ * Converte os pontos GPS reais da sessao em com.example.maxrun.GpsTrackPoint,
+ * acumulando distancia real e marcando estritamente isMainBlock (excluindo aquecimento/desaquecimento).
+ */
+fun buildCalculatorGpsTrackPoints(
+    session: RunningSession,
+    gpsPoints: List<GpsTrackPoint> = emptyList()
+): List<com.example.maxrun.GpsTrackPoint> {
+    val jsonItems = session.routePointsJson.toRoutePointItems()
+        .filter { it.lat != 0.0 && it.lon != 0.0 && it.timestamp > 0L }
+        .sortedBy { it.timestamp }
+
+    val dbItems = gpsPoints
+        .filter { it.latitude != 0.0 && it.longitude != 0.0 && it.timestampMs > 0L }
+        .sortedBy { it.timestampMs }
+
+    val rawPoints: List<RoutePointItem> = when {
+        jsonItems.size >= 2 && jsonItems.size >= dbItems.size -> jsonItems
+        dbItems.size >= 2 -> {
+            val jsonByTs = jsonItems.associateBy { it.timestamp }
+            dbItems.mapIndexed { idx, pt ->
+                val matched = jsonByTs[pt.timestampMs] ?: jsonItems.getOrNull(idx)
+                RoutePointItem(
+                    lat = pt.latitude,
+                    lon = pt.longitude,
+                    timestamp = pt.timestampMs,
+                    speed = pt.speedMps ?: matched?.speed,
+                    altitude = pt.altitudeM ?: matched?.altitude,
+                    accuracy = pt.accuracyM ?: matched?.accuracy,
+                    phase = matched?.phase ?: "",
+                    blockIndex = matched?.blockIndex ?: 0
+                )
+            }
+        }
+        else -> emptyList()
+    }
+
+    if (rawPoints.size < 2) return emptyList()
+
+    fun normalizePhase(raw: String): String = when (raw.trim().uppercase(Locale.US)) {
+        "WARMUP", "WARM_UP" -> "WARMUP"
+        "COOL_DOWN", "COOLDOWN" -> "COOL_DOWN"
+        "WALK", "RECOVERY" -> "WALK"
+        "RUN", "SPRINT", "INTERVAL", "PR" -> "RUN"
+        else -> ""
+    }
+
+    val explicitPhases = rawPoints.map { normalizePhase(it.phase) }
+    val hasExplicitWarmupOrCooldown = explicitPhases.any { it == "WARMUP" || it == "COOL_DOWN" }
+    val hasAllExplicitPhases = explicitPhases.all { it.isNotEmpty() } && explicitPhases.distinct().size >= 2
+
+    val freeRaceMode = com.example.engine.FreeRunRaceMode.fromSessionType(session.sessionType)
+        ?: if (RunningProgramManager.isEffectiveFreeRun(session)) com.example.engine.FreeRunRaceMode.FREE_RUN else null
+    val isFreeOrRace = freeRaceMode != null
+
+    val hasMainRunIsolation = session.mainRunDurationSec != null &&
+        session.mainRunDurationSec > 0 &&
+        session.mainRunDurationSec < session.durationSec
+
+    val planBlocks = if (!isFreeOrRace && !session.isGentleMode) {
+        RunningProgramManager.getPlanForWeek(
+            session.weekNumber.coerceAtLeast(1),
+            session.dayNumber.coerceAtLeast(1)
+        ).blocks
+    } else {
+        emptyList()
+    }
+    val planHasWarmupOrCooldown = planBlocks.any {
+        it.type == RunningBlockType.WARMUP || it.type == RunningBlockType.COOL_DOWN
+    }
+    val totalPlanSec = planBlocks.sumOf { it.durationSec }.coerceAtLeast(1)
+
+    val firstTs = rawPoints.first().timestamp
+    val lastTs = rawPoints.last().timestamp
+    val totalSpanSec = ((lastTs - firstTs) / 1000.0).coerceAtLeast(1.0)
+
+    val result = ArrayList<com.example.maxrun.GpsTrackPoint>(rawPoints.size)
+    var accumDistMeters = 0.0
+
+    for (i in rawPoints.indices) {
+        val pt = rawPoints[i]
+        if (i > 0) {
+            val prev = rawPoints[i - 1]
+            val d = com.example.services.GpsEvaluator.distanceBetweenMeters(
+                prev.lat, prev.lon, pt.lat, pt.lon
+            )
+            val dtSec = (pt.timestamp - prev.timestamp) / 1000.0
+            if (d in 0.2..120.0 && dtSec >= 0.0 && dtSec <= 60.0) {
+                accumDistMeters += d
+            }
+        }
+
+        val isMainBlock = when {
+            hasExplicitWarmupOrCooldown || hasAllExplicitPhases -> {
+                val ph = explicitPhases[i]
+                ph != "WARMUP" && ph != "COOL_DOWN"
+            }
+            !isFreeOrRace && planHasWarmupOrCooldown && (hasMainRunIsolation || totalSpanSec >= 60.0) -> {
+                val progressNorm = ((pt.timestamp - firstTs) / 1000.0 / totalSpanSec).coerceIn(0.0, 1.0)
+                val targetPlanSec = (progressNorm * totalPlanSec).toInt().coerceIn(0, totalPlanSec)
+                var accSec = 0
+                var matchedType = RunningBlockType.RUN
+                for (bIdx in planBlocks.indices) {
+                    val b = planBlocks[bIdx]
+                    if (targetPlanSec <= accSec + b.durationSec || bIdx == planBlocks.lastIndex) {
+                        matchedType = b.type
+                        break
+                    }
+                    accSec += b.durationSec
+                }
+                matchedType != RunningBlockType.WARMUP && matchedType != RunningBlockType.COOL_DOWN
+            }
+            else -> true
+        }
+
+        result.add(
+            com.example.maxrun.GpsTrackPoint(
+                timestampMs = pt.timestamp,
+                distanceMeters = accumDistMeters,
+                isMainBlock = isMainBlock
+            )
+        )
+    }
+
+    return result
+}
+
 fun buildSplitsForMode(
     session: RunningSession,
     mode: SplitSelectorMode,
@@ -2275,16 +2402,87 @@ fun buildSplitsForMode(
         }
         SplitSelectorMode.HALF_KM -> sliceSplitsByDistance(stepSizeM = 500, isHalfKm = true)
         SplitSelectorMode.ONE_KM_MAIN -> {
-            val saved = session.kmSplitsJson.toRecordedKmSplits()
-            if (saved.isNotEmpty()) {
-                val fastestPace = saved.filter { it.distanceMeters >= 400 }.minOfOrNull { it.paceSecPerKm }
-                    ?: saved.minOfOrNull { it.paceSecPerKm }
-                saved.map { s ->
-                    val isPr = fastestPace != null && saved.size >= 2 && s.paceSecPerKm == fastestPace
-                    s.copy(phaseTag = if (isPr) "PR" else "RUN")
-                }
+            val calcPoints = buildCalculatorGpsTrackPoints(session, gpsPoints)
+            val mainPoints = calcPoints.filter { it.isMainBlock }
+            val realMainSplits = if (mainPoints.size >= 2) {
+                com.example.maxrun.calculateRealSplits(
+                    points = calcPoints,
+                    splitDistanceMeters = 1000.0,
+                    onlyMainBlock = true
+                )
             } else {
-                sliceSplitsByDistance(stepSizeM = 1000, isHalfKm = false)
+                emptyList()
+            }
+
+            if (realMainSplits.isNotEmpty()) {
+                val sessionStartTs = calcPoints.first().timestampMs
+                val sessionSpanMs = (calcPoints.last().timestampMs - sessionStartTs).coerceAtLeast(1L)
+                var cursorTsMs = mainPoints.first().timestampMs
+                var accumDistM = 0.0
+
+                val mapped = realMainSplits.mapNotNull { sr ->
+                    val distM = sr.distanceMeters.roundToInt()
+                    val durSec = sr.durationSec.toInt()
+                    if (distM < 10 || durSec <= 0) return@mapNotNull null
+
+                    val splitStartTs = cursorTsMs
+                    val splitEndTs = cursorTsMs + (sr.durationSec * 1000L)
+                    cursorTsMs = splitEndTs
+
+                    val splitHr: Int? = if (recordedHrList.size >= 2) {
+                        val startFrac = ((splitStartTs - sessionStartTs).toDouble() / sessionSpanMs.toDouble()).coerceIn(0.0, 1.0)
+                        val endFrac = ((splitEndTs - sessionStartTs).toDouble() / sessionSpanMs.toDouble()).coerceIn(startFrac, 1.0)
+                        val i0 = (startFrac * (recordedHrList.size - 1)).safeRoundToInt().safeCoerceIn(0, recordedHrList.lastIndex)
+                        val i1 = (endFrac * (recordedHrList.size - 1)).safeRoundToInt().safeCoerceIn(i0, recordedHrList.lastIndex)
+                        recordedHrList.subList(i0, i1 + 1).takeIf { it.isNotEmpty() }?.average()?.safeRoundToInt()
+                    } else null
+
+                    accumDistM += distM
+                    val label = if (distM in 995..1005) {
+                        "${sr.index},0 km"
+                    } else {
+                        String.format(Locale.US, "%.2f km", accumDistM / 1000.0).replace('.', ',')
+                    }
+
+                    RecordedKmSplit(
+                        splitNumber = sr.index,
+                        splitLabel = label,
+                        distanceMeters = distM,
+                        durationSec = durSec,
+                        paceSecPerKm = sr.paceSecPerKm.toInt().coerceIn(140, 3600),
+                        avgHr = splitHr,
+                        phaseTag = "RUN"
+                    )
+                }.toMutableList()
+
+                if (mapped.size >= 2) {
+                    val fullSplits = mapped.filter { it.distanceMeters >= 800 }
+                    val fastestPace = (fullSplits.ifEmpty { mapped }).minOfOrNull { it.paceSecPerKm }
+                    if (fastestPace != null) {
+                        val fastestIdx = mapped.indexOfFirst { it.paceSecPerKm == fastestPace && it.distanceMeters >= 800 }
+                            .takeIf { it >= 0 } ?: mapped.indexOfFirst { it.paceSecPerKm == fastestPace }
+                        if (fastestIdx in mapped.indices) {
+                            mapped[fastestIdx] = mapped[fastestIdx].copy(phaseTag = "PR")
+                        }
+                    }
+                }
+                mapped
+            } else {
+                val saved = session.kmSplitsJson.toRecordedKmSplits()
+                    .filter {
+                        val tag = it.phaseTag?.trim()?.uppercase(Locale.US) ?: ""
+                        tag != "WARMUP" && tag != "WARM_UP" && tag != "COOL_DOWN" && tag != "COOLDOWN"
+                    }
+                if (saved.isNotEmpty()) {
+                    val fastestPace = saved.filter { it.distanceMeters >= 400 }.minOfOrNull { it.paceSecPerKm }
+                        ?: saved.minOfOrNull { it.paceSecPerKm }
+                    saved.map { s ->
+                        val isPr = fastestPace != null && saved.size >= 2 && s.paceSecPerKm == fastestPace
+                        s.copy(phaseTag = if (isPr) "PR" else "RUN")
+                    }
+                } else {
+                    emptyList()
+                }
             }
         }
     }
@@ -2826,51 +3024,103 @@ fun buildRunPhysiologyDossier(
         .find(session.notes ?: "")
         ?.groupValues?.getOrNull(1)?.toIntOrNull()
         ?.takeIf { it in 100..210 }
+
+    val watchSyncedSteps = adv?.watchSyncedSteps?.takeIf { it > 0 }
+    val distinctSampleCadences = samples.mapNotNull { it.cadenceSpm.takeIf { v -> v > 0 } }.distinct()
+    val realMaxWindowCadence = if (distinctSampleCadences.size >= 2) distinctSampleCadences.maxOrNull() else null
+    val distinctSampleStrides = samples.mapNotNull { it.strideLengthCm.takeIf { v -> v > 0 } }.distinct()
+    val realMaxWindowStride = if (distinctSampleStrides.size >= 2) distinctSampleStrides.maxOrNull() else null
+
+    val cadenceStrideCalc = if (!hasRealDisplacement) {
+        com.example.maxrun.CadenceStrideResult(null, null, null, null)
+    } else {
+        com.example.maxrun.calculateCadenceAndStride(
+            totalSteps = watchSyncedSteps ?: 0,
+            totalDurationSec = totalSessionDurationSec.toLong(),
+            mainBlockSteps = null,
+            mainBlockDurationSec = if (hasMainRunIsolation) effectiveDurationSec.toLong() else null,
+            totalDistanceMeters = totalSessionDistanceMeters.toDouble(),
+            maxWindowCadencePpm = realMaxWindowCadence,
+            maxWindowStrideCm = realMaxWindowStride
+        )
+    }
+
+    val rawSyncedCadence = adv?.watchSyncedCadenceSpm?.takeIf { it in 80..230 }
+    val isLegacySwappedDivisorCadence = hasMainRunIsolation &&
+        watchSyncedSteps != null &&
+        rawSyncedCadence != null &&
+        totalSessionDurationSec > effectiveDurationSec &&
+        kotlin.math.abs(rawSyncedCadence - ((watchSyncedSteps.toDouble() / effectiveDurationSec.toDouble()) * 60.0).roundToInt()) <= 2
+
     val avgCadence = if (!hasRealDisplacement) {
         0
     } else {
-        adv?.watchSyncedCadenceSpm?.takeIf { it in 80..230 }
-            ?: explicitDossierCadence
-            ?: 0
+        when {
+            isLegacySwappedDivisorCadence -> cadenceStrideCalc.avgCadencePpm ?: 0
+            rawSyncedCadence != null -> rawSyncedCadence
+            cadenceStrideCalc.avgCadencePpm != null -> cadenceStrideCalc.avgCadencePpm
+            explicitDossierCadence != null -> explicitDossierCadence
+            else -> 0
+        }
     }
     val maxCadence = if (!hasRealDisplacement) {
         0
     } else {
-        samples.mapNotNull { it.cadenceSpm.takeIf { v -> v > 0 } }.maxOrNull() ?: 0
+        cadenceStrideCalc.maxCadencePpm ?: 0
     }
 
-    // Passos: apenas relógio ou cálculo com cadência real; sem isso, 0
+    // Passos: apenas relógio ou cálculo coerente com duração total da sessão; sem isso, 0
     val totalSteps = if (!hasRealDisplacement) {
         0
     } else {
-        adv?.watchSyncedSteps?.takeIf { it > 0 }
+        watchSyncedSteps
             ?: if (avgCadence > 0) {
                 (avgCadence * (effectiveDurationSec / 60f)).roundToInt().coerceAtLeast(1)
             } else 0
     }
     val totalStepsWithWarmup = if (!hasRealDisplacement || totalSteps <= 0) {
         0
+    } else if (watchSyncedSteps != null) {
+        watchSyncedSteps
     } else if (avgCadence > 0) {
         maxOf(totalSteps, (avgCadence * (totalSessionDurationSec / 60f)).roundToInt())
     } else {
         totalSteps
     }
 
-    // Passada: apenas relógio ou distância / passos reais; sem isso, 0 (sem +12 artificial)
+    val rawSyncedStride = adv?.watchSyncedStrideCm?.takeIf { it in 40..220 }
+    val isLegacySwappedDistanceStride = hasMainRunIsolation &&
+        watchSyncedSteps != null &&
+        rawSyncedStride != null &&
+        totalSessionDistanceMeters > effectiveDistanceMeters &&
+        kotlin.math.abs(rawSyncedStride - ((effectiveDistanceMeters * 100.0) / watchSyncedSteps.toDouble()).roundToInt()) <= 2
+
+    // Passada: usa RunMetricsCalculator (totalDistanceMeters / totalSteps) sem duplicar média na máxima
     val avgStrideCm = if (!hasRealDisplacement) {
         0
     } else {
-        adv?.watchSyncedStrideCm?.takeIf { it in 40..220 }
-            ?: if (totalSteps > 0) {
-                ((effectiveDistanceMeters * 100.0) / totalSteps.toDouble())
-                    .roundToInt()
-                    .coerceIn(50, 185)
-            } else 0
+        when {
+            isLegacySwappedDistanceStride -> cadenceStrideCalc.avgStrideCm?.coerceIn(50, 185) ?: 0
+            rawSyncedStride != null -> rawSyncedStride
+            cadenceStrideCalc.avgStrideCm != null -> cadenceStrideCalc.avgStrideCm.coerceIn(50, 185)
+            totalSteps > 0 -> {
+                com.example.maxrun.calculateCadenceAndStride(
+                    totalSteps = totalSteps,
+                    totalDurationSec = totalSessionDurationSec.toLong(),
+                    mainBlockSteps = null,
+                    mainBlockDurationSec = null,
+                    totalDistanceMeters = totalSessionDistanceMeters.toDouble(),
+                    maxWindowCadencePpm = null,
+                    maxWindowStrideCm = null
+                ).avgStrideCm?.coerceIn(50, 185) ?: 0
+            }
+            else -> 0
+        }
     }
     val maxStrideCm = if (!hasRealDisplacement) {
         0
     } else {
-        samples.mapNotNull { it.strideLengthCm.takeIf { v -> v > 0 } }.maxOrNull() ?: 0
+        cadenceStrideCalc.maxStrideCm ?: 0
     }
 
     // 4. Cálculo das 5 Zonas Cardíacas: apenas com >= 5 leituras reais em recordedHrList e effectiveMaxHr > 0

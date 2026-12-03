@@ -982,6 +982,7 @@ fun RunningSummaryDialog(
     maxHr: Int? = null,
     hrTimeline: String = "",
     recordedSplits: List<com.example.data.model.RecordedKmSplit> = emptyList(),
+    routePointsJson: String? = null,
     wasAutoSaved: Boolean = measuredDistanceMeters >= 50,
     athleteAge: Int = 40,
     baselinePaceMinPerKm: Float? = null,
@@ -1418,6 +1419,7 @@ fun RunningSummaryDialog(
                     maxHr,
                     hrTimeline,
                     recordedSplits,
+                    routePointsJson,
                     environment
                 ) {
                     val effectiveDist = if (distMeters > 0) distMeters else measuredDistanceMeters
@@ -1449,7 +1451,7 @@ fun RunningSummaryDialog(
                         mainRunAvgPaceSecPerKm = if (hasMainRunIsolation) previewMainPace else null,
                         kmSplitsJson = splitsEncoded,
                         hrTimeline = hrTimeline,
-                        routePointsJson = null
+                        routePointsJson = routePointsJson
                     )
                     val sAnalytics = runCatching {
                         com.example.data.model.calculateSprintAnalytics(sess, emptyList())
@@ -1607,7 +1609,22 @@ fun RunningSummaryDialog(
 
                 // Seção de Métricas e Parciais (somente Ar Livre com GPS)
                 var selectedSplitInterval by remember { mutableStateOf(1.0f) }
-                val metricsResult = remember(plan, skippedIndices, durationSec, distMeters, selectedSplitInterval, userWeightKg) {
+                val summaryCalcGpsPoints = remember(previewSession, routePointsJson) {
+                    if (routePointsJson.isNullOrBlank()) {
+                        emptyList()
+                    } else {
+                        com.example.data.model.buildCalculatorGpsTrackPoints(previewSession, emptyList())
+                    }
+                }
+                val metricsResult = remember(
+                    plan,
+                    skippedIndices,
+                    durationSec,
+                    distMeters,
+                    selectedSplitInterval,
+                    userWeightKg,
+                    summaryCalcGpsPoints
+                ) {
                     val safeDistDouble = if (distMeters > 0) distMeters.toDouble() else measuredDistanceMeters.coerceAtLeast(0).toDouble()
                     runCatching {
                         com.example.services.WorkoutMetricsCalculator.calculateMetrics(
@@ -1616,7 +1633,8 @@ fun RunningSummaryDialog(
                             totalElapsedSec = durationSec.coerceAtLeast(1),
                             totalMeasuredDistanceMeters = safeDistDouble,
                             splitIntervalKm = selectedSplitInterval,
-                            userWeightKg = userWeightKg
+                            userWeightKg = userWeightKg,
+                            gpsPoints = summaryCalcGpsPoints
                         )
                     }.getOrElse {
                         com.example.services.WorkoutMetricsResult(

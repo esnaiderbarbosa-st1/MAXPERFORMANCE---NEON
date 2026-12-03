@@ -3961,6 +3961,8 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
             maxHr = summaryMaxHr,
             hrTimeline = completedHrTimelineStr.ifBlank { bleManager.getHrTimelineString() },
             recordedSplits = completedRecordedSplits,
+            routePointsJson = completedRoutePointsJson?.takeIf { it.isNotBlank() }
+                ?: if (RunTracker.recordedPoints.isNotEmpty()) RunTracker.getRoutePointsJson() else null,
             wasAutoSaved = wasSessionAutoSaved,
             athleteAge = userProfile.idade,
             baselinePaceMinPerKm = userProfile.baselinePaceMinPerKm,

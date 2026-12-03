@@ -2,6 +2,7 @@ package com.example.maxrun
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RunMetricsCalculationTest {
@@ -99,40 +100,185 @@ class RunMetricsCalculationTest {
     }
 
     @Test
-    fun calculateCadenceAndStride_neverMixesDivisorsAndNeverDuplicatesAvgToMax() {
-        // Scenario 1: mainBlockSteps is null while mainBlockDurationSec is provided.
-        // Must NOT divide totalSteps (3600) by mainBlockDurationSec (600) -> 360 ppm.
-        // Must fall back to totalSteps / totalDurationSec (3600 / 1200) -> 180 ppm.
-        // Without window peaks, max values must remain null.
-        val fallbackResult = calculateCadenceAndStride(
+    fun calculateRealSplits_usesRawMillisecondsWithoutPrematureRoundingOn250mSplit() {
+        // 250 m in 61.4 s (61400 ms): exact pace = 61.4 * 4 = 245.6 s/km -> 246 s/km (NOT 61 * 4 = 244)
+        val points = listOf(
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 61_400L, distanceMeters = 250.0, isMainBlock = true)
+        )
+
+        val splits = calculateRealSplits(
+            points = points,
+            splitDistanceMeters = 250.0,
+            onlyMainBlock = false
+        )
+
+        assertEquals(1, splits.size)
+        assertEquals(61L, splits[0].durationSec)
+        assertEquals(246L, splits[0].paceSecPerKm)
+    }
+
+    @Test
+    fun calculateRealSplits_ignoresTinyPartialBelowThresholdAndEmitsAboveThreshold() {
+        // 1003 m with 1000 m split -> threshold = max(20.0, 50.0) = 50.0 m -> 3 m remainder ignored
+        val belowThresholdPoints = listOf(
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 300_000L, distanceMeters = 1000.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 301_000L, distanceMeters = 1003.0, isMainBlock = true)
+        )
+        val splitsBelow = calculateRealSplits(
+            points = belowThresholdPoints,
+            splitDistanceMeters = 1000.0,
+            onlyMainBlock = false
+        )
+        assertEquals(1, splitsBelow.size)
+        assertEquals(1000.0, splitsBelow[0].distanceMeters, 0.01)
+
+        // 1060 m with 1000 m split -> 60 m >= 50.0 m -> partial split emitted with raw-ms pace
+        val aboveThresholdPoints = listOf(
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 300_000L, distanceMeters = 1000.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 318_600L, distanceMeters = 1060.0, isMainBlock = true)
+        )
+        val splitsAbove = calculateRealSplits(
+            points = aboveThresholdPoints,
+            splitDistanceMeters = 1000.0,
+            onlyMainBlock = false
+        )
+        assertEquals(2, splitsAbove.size)
+        assertEquals(60.0, splitsAbove[1].distanceMeters, 0.01)
+        assertEquals(19L, splitsAbove[1].durationSec)
+        assertEquals(310L, splitsAbove[1].paceSecPerKm)
+    }
+
+    @Test
+    fun calculateRealSplits_doesNotInflateSplitTimeAcrossPauseOrMiddleNonMainGap() {
+        // Explicit stationary pause of 120s in the middle of a 1000 m split
+        val pausePoints = listOf(
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 150_000L, distanceMeters = 500.0, isMainBlock = true),
+            // 120s pause with ~0m movement
+            GpsTrackPoint(timestampMs = 270_000L, distanceMeters = 500.2, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 420_000L, distanceMeters = 1000.2, isMainBlock = true)
+        )
+
+        val pauseSplits = calculateRealSplits(
+            points = pausePoints,
+            splitDistanceMeters = 1000.0,
+            onlyMainBlock = false
+        )
+        assertEquals(1, pauseSplits.size)
+        assertEquals(300L, pauseSplits[0].durationSec)
+        assertEquals(300L, pauseSplits[0].paceSecPerKm)
+
+        // Non-main-block interruption in the middle when onlyMainBlock == true
+        val middleGapPoints = listOf(
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 120_000L, distanceMeters = 500.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 180_000L, distanceMeters = 550.0, isMainBlock = false),
+            GpsTrackPoint(timestampMs = 300_000L, distanceMeters = 600.0, isMainBlock = false),
+            GpsTrackPoint(timestampMs = 360_000L, distanceMeters = 600.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 480_000L, distanceMeters = 1100.0, isMainBlock = true)
+        )
+
+        val gapSplits = calculateRealSplits(
+            points = middleGapPoints,
+            splitDistanceMeters = 1000.0,
+            onlyMainBlock = true
+        )
+        assertEquals(1, gapSplits.size)
+        assertEquals(240L, gapSplits[0].durationSec)
+        assertEquals(240L, gapSplits[0].paceSecPerKm)
+    }
+
+    @Test
+    fun calculateRealSplits_handlesEmptyUnorderedDuplicateAndInvalidSplitDistance() {
+        assertTrue(calculateRealSplits(emptyList(), 1000.0, onlyMainBlock = false).isEmpty())
+
+        val singlePoint = listOf(GpsTrackPoint(0L, 0.0, true))
+        assertTrue(calculateRealSplits(singlePoint, 1000.0, onlyMainBlock = false).isEmpty())
+
+        val unorderedWithDuplicates = listOf(
+            GpsTrackPoint(timestampMs = 240_000L, distanceMeters = 1000.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 120_000L, distanceMeters = 500.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 120_000L, distanceMeters = 500.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true),
+            GpsTrackPoint(timestampMs = 0L, distanceMeters = 0.0, isMainBlock = true)
+        )
+
+        assertTrue(calculateRealSplits(unorderedWithDuplicates, 0.0, onlyMainBlock = false).isEmpty())
+        assertTrue(calculateRealSplits(unorderedWithDuplicates, -500.0, onlyMainBlock = false).isEmpty())
+
+        val splits = calculateRealSplits(unorderedWithDuplicates, 1000.0, onlyMainBlock = false)
+        assertEquals(1, splits.size)
+        assertEquals(240L, splits[0].durationSec)
+        assertEquals(240L, splits[0].paceSecPerKm)
+    }
+
+    @Test
+    fun calculateCadenceAndStride_enforcesMainBlockCoherenceAndSafeFallbacks() {
+        // 1. mainBlockSteps is null while mainBlockDurationSec is provided -> uses session totals.
+        val missingMainSteps = calculateCadenceAndStride(
             totalSteps = 3600,
             totalDurationSec = 1200L,
             mainBlockSteps = null,
             mainBlockDurationSec = 600L,
             totalDistanceMeters = 4500.0,
             maxWindowCadencePpm = null,
-            maxWindowStrideCm = null
+            maxWindowStrideCm = null,
+            mainBlockDistanceMeters = 2500.0
         )
+        assertEquals(180, missingMainSteps.avgCadencePpm)
+        assertNull(missingMainSteps.maxCadencePpm)
+        assertEquals(125, missingMainSteps.avgStrideCm)
+        assertNull(missingMainSteps.maxStrideCm)
 
-        assertEquals(180, fallbackResult.avgCadencePpm)
-        assertNull(fallbackResult.maxCadencePpm)
-        assertEquals(125, fallbackResult.avgStrideCm)
-        assertNull(fallbackResult.maxStrideCm)
+        // 2. mainBlockSteps != null with mainBlockDurationSec == null -> falls back to session totals for BOTH.
+        val missingMainDuration = calculateCadenceAndStride(
+            totalSteps = 3600,
+            totalDurationSec = 1200L,
+            mainBlockSteps = 1860,
+            mainBlockDurationSec = null,
+            totalDistanceMeters = 4500.0,
+            maxWindowCadencePpm = null,
+            maxWindowStrideCm = null,
+            mainBlockDistanceMeters = 2600.0
+        )
+        assertEquals(180, missingMainDuration.avgCadencePpm)
+        assertEquals(125, missingMainDuration.avgStrideCm)
+        assertNull(missingMainDuration.maxCadencePpm)
+        assertNull(missingMainDuration.maxStrideCm)
 
-        // Scenario 2: both mainBlockSteps and mainBlockDurationSec provided, plus real window peaks.
-        val mainBlockResult = calculateCadenceAndStride(
+        // 3. mainBlockSteps and mainBlockDurationSec present, but mainBlockDistanceMeters == null
+        // -> must NOT mix main block cadence with total stride; falls back to session totals for BOTH.
+        val missingMainDistance = calculateCadenceAndStride(
+            totalSteps = 3600,
+            totalDurationSec = 1200L,
+            mainBlockSteps = 1860,
+            mainBlockDurationSec = 600L,
+            totalDistanceMeters = 4500.0,
+            maxWindowCadencePpm = null,
+            maxWindowStrideCm = null,
+            mainBlockDistanceMeters = null
+        )
+        assertEquals(180, missingMainDistance.avgCadencePpm)
+        assertEquals(125, missingMainDistance.avgStrideCm)
+
+        // 4. All three main block metrics provided -> BOTH cadence and stride calculated from main block.
+        // Main block: 1860 steps in 600s -> 186 ppm; 2604 m / 1860 steps -> 140 cm.
+        val coherentMainBlock = calculateCadenceAndStride(
             totalSteps = 3600,
             totalDurationSec = 1200L,
             mainBlockSteps = 1860,
             mainBlockDurationSec = 600L,
             totalDistanceMeters = 4500.0,
             maxWindowCadencePpm = 198,
-            maxWindowStrideCm = 142
+            maxWindowStrideCm = 148,
+            mainBlockDistanceMeters = 2604.0
         )
-
-        assertEquals(186, mainBlockResult.avgCadencePpm)
-        assertEquals(198, mainBlockResult.maxCadencePpm)
-        assertEquals(125, mainBlockResult.avgStrideCm)
-        assertEquals(142, mainBlockResult.maxStrideCm)
+        assertEquals(186, coherentMainBlock.avgCadencePpm)
+        assertEquals(198, coherentMainBlock.maxCadencePpm)
+        assertEquals(140, coherentMainBlock.avgStrideCm)
+        assertEquals(148, coherentMainBlock.maxStrideCm)
     }
 }

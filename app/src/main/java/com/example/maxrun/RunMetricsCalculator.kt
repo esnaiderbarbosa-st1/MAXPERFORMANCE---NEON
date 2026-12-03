@@ -23,87 +23,102 @@ data class CadenceStrideResult(
     val maxStrideCm: Int?
 )
 
+private const val PAUSE_MIN_DURATION_MS = 10_000L
+private const val PAUSE_MAX_DISPLACEMENT_METERS = 1.0
+private const val SLOW_PAUSE_MIN_DURATION_MS = 15_000L
+private const val SLOW_PAUSE_MAX_SPEED_MPS = 0.15
+
 fun calculateRealSplits(
     points: List<GpsTrackPoint>,
     splitDistanceMeters: Double,
     onlyMainBlock: Boolean
 ): List<SplitResult> {
-    if (splitDistanceMeters <= 0.0) return emptyList()
+    if (splitDistanceMeters <= 0.0 || points.size < 2) return emptyList()
 
-    val scopedPoints = if (onlyMainBlock) {
-        points.filter { it.isMainBlock }
-    } else {
-        points
-    }.sortedBy { it.timestampMs }
-
-    if (scopedPoints.size < 2) return emptyList()
-
-    val baseDistance = scopedPoints.first().distanceMeters
-    val baseTimestampMs = scopedPoints.first().timestampMs
+    val sortedPoints = points.sortedWith(
+        compareBy<GpsTrackPoint> { it.timestampMs }.thenBy { it.distanceMeters }
+    )
 
     val splits = mutableListOf<SplitResult>()
     var splitIndex = 1
-    var splitStartDistance = 0.0
-    var splitStartTimestampMs = baseTimestampMs
-    var nextMilestoneDistance = splitDistanceMeters
+    var splitAccumDist = 0.0
+    var splitAccumMs = 0.0
 
-    var prevDistance = 0.0
-    var prevTimestampMs = baseTimestampMs
+    var prevPoint = sortedPoints.first()
 
-    for (i in 1 until scopedPoints.size) {
-        val point = scopedPoints[i]
-        val currDistance = (point.distanceMeters - baseDistance).coerceAtLeast(prevDistance)
-        val currTimestampMs = point.timestampMs.coerceAtLeast(prevTimestampMs)
+    for (i in 1 until sortedPoints.size) {
+        val currPoint = sortedPoints[i]
 
-        while (currDistance + 1e-6 >= nextMilestoneDistance) {
-            val segmentDistance = currDistance - prevDistance
-            val fraction = if (segmentDistance > 0.0) {
-                ((nextMilestoneDistance - prevDistance) / segmentDistance).coerceIn(0.0, 1.0)
-            } else {
-                1.0
+        if (onlyMainBlock && (!prevPoint.isMainBlock || !currPoint.isMainBlock)) {
+            prevPoint = currPoint
+            continue
+        }
+
+        val deltaMs = currPoint.timestampMs - prevPoint.timestampMs
+        if (deltaMs <= 0L) {
+            if (currPoint.distanceMeters >= prevPoint.distanceMeters) {
+                prevPoint = currPoint
             }
-            val crossingTimestampMs = prevTimestampMs +
-                ((currTimestampMs - prevTimestampMs) * fraction).roundToLong()
+            continue
+        }
 
-            val splitDist = nextMilestoneDistance - splitStartDistance
-            val splitDurationSec = ((crossingTimestampMs - splitStartTimestampMs)
-                .coerceAtLeast(0L) / 1000.0)
-                .roundToLong()
-            val paceSecPerKm = if (splitDist > 0.0) {
-                ((splitDurationSec * 1000.0) / splitDist).roundToLong()
-            } else {
-                0L
-            }
+        val segDist = (currPoint.distanceMeters - prevPoint.distanceMeters).coerceAtLeast(0.0)
+        val isPauseGap = (deltaMs >= PAUSE_MIN_DURATION_MS && segDist <= PAUSE_MAX_DISPLACEMENT_METERS) ||
+            (deltaMs >= SLOW_PAUSE_MIN_DURATION_MS && (segDist / (deltaMs / 1000.0)) < SLOW_PAUSE_MAX_SPEED_MPS)
+        if (isPauseGap) {
+            prevPoint = currPoint
+            continue
+        }
+
+        if (segDist <= 0.0) {
+            splitAccumMs += deltaMs.toDouble()
+            prevPoint = currPoint
+            continue
+        }
+
+        var remSegDist = segDist
+        var remSegMs = deltaMs.toDouble()
+
+        while (splitAccumDist + remSegDist + 1e-6 >= splitDistanceMeters) {
+            val neededDist = (splitDistanceMeters - splitAccumDist).coerceAtLeast(0.0)
+            val fraction = (neededDist / remSegDist).coerceIn(0.0, 1.0)
+            val usedMs = remSegMs * fraction
+
+            val rawMs = (splitAccumMs + usedMs).roundToLong().coerceAtLeast(0L)
+            val splitDurationSec = (rawMs / 1000.0).roundToLong()
+            val paceSecPerKm = ((rawMs / 1000.0) * 1000.0 / splitDistanceMeters).roundToLong()
 
             splits.add(
                 SplitResult(
                     index = splitIndex,
-                    distanceMeters = splitDist,
+                    distanceMeters = splitDistanceMeters,
                     durationSec = splitDurationSec,
                     paceSecPerKm = paceSecPerKm
                 )
             )
 
             splitIndex++
-            splitStartDistance = nextMilestoneDistance
-            splitStartTimestampMs = crossingTimestampMs
-            nextMilestoneDistance = splitIndex * splitDistanceMeters
+            remSegDist = (remSegDist - neededDist).coerceAtLeast(0.0)
+            remSegMs = (remSegMs - usedMs).coerceAtLeast(0.0)
+            splitAccumDist = 0.0
+            splitAccumMs = 0.0
+            if (remSegDist <= 1e-6) break
         }
 
-        prevDistance = currDistance
-        prevTimestampMs = currTimestampMs
+        splitAccumDist += remSegDist
+        splitAccumMs += remSegMs
+        prevPoint = currPoint
     }
 
-    val remainingDistance = prevDistance - splitStartDistance
-    if (remainingDistance >= 1.0) {
-        val remainingDurationSec = ((prevTimestampMs - splitStartTimestampMs)
-            .coerceAtLeast(0L) / 1000.0)
-            .roundToLong()
-        val paceSecPerKm = ((remainingDurationSec * 1000.0) / remainingDistance).roundToLong()
+    val minPartialDistanceMeters = maxOf(20.0, splitDistanceMeters * 0.05)
+    if (splitAccumDist >= minPartialDistanceMeters) {
+        val rawMs = splitAccumMs.roundToLong().coerceAtLeast(0L)
+        val remainingDurationSec = (rawMs / 1000.0).roundToLong()
+        val paceSecPerKm = ((rawMs / 1000.0) * 1000.0 / splitAccumDist).roundToLong()
         splits.add(
             SplitResult(
                 index = splitIndex,
-                distanceMeters = remainingDistance,
+                distanceMeters = splitAccumDist,
                 durationSec = remainingDurationSec,
                 paceSecPerKm = paceSecPerKm
             )
@@ -120,21 +135,38 @@ fun calculateCadenceAndStride(
     mainBlockDurationSec: Long?,
     totalDistanceMeters: Double,
     maxWindowCadencePpm: Int?,
-    maxWindowStrideCm: Int?
+    maxWindowStrideCm: Int?,
+    mainBlockDistanceMeters: Double? = null
 ): CadenceStrideResult {
-    val avgCadencePpm = when {
-        mainBlockSteps != null && mainBlockDurationSec != null &&
-            mainBlockSteps > 0 && mainBlockDurationSec > 0L -> {
-            ((mainBlockSteps.toDouble() / mainBlockDurationSec.toDouble()) * 60.0).roundToInt()
-        }
-        totalSteps > 0 && totalDurationSec > 0L -> {
-            ((totalSteps.toDouble() / totalDurationSec.toDouble()) * 60.0).roundToInt()
-        }
-        else -> null
+    val useMainBlock = mainBlockSteps != null &&
+        mainBlockSteps > 0 &&
+        mainBlockDurationSec != null &&
+        mainBlockDurationSec > 0L &&
+        mainBlockDistanceMeters != null &&
+        mainBlockDistanceMeters > 0.0
+
+    val effectiveSteps: Int
+    val effectiveDurationSec: Long
+    val effectiveDistanceMeters: Double
+
+    if (useMainBlock) {
+        effectiveSteps = mainBlockSteps!!
+        effectiveDurationSec = mainBlockDurationSec!!
+        effectiveDistanceMeters = mainBlockDistanceMeters!!
+    } else {
+        effectiveSteps = totalSteps
+        effectiveDurationSec = totalDurationSec
+        effectiveDistanceMeters = totalDistanceMeters
     }
 
-    val avgStrideCm = if (totalSteps > 0 && totalDistanceMeters > 0.0) {
-        ((totalDistanceMeters * 100.0) / totalSteps.toDouble()).roundToInt()
+    val avgCadencePpm = if (effectiveSteps > 0 && effectiveDurationSec > 0L) {
+        ((effectiveSteps.toDouble() / effectiveDurationSec.toDouble()) * 60.0).roundToInt()
+    } else {
+        null
+    }
+
+    val avgStrideCm = if (effectiveSteps > 0 && effectiveDistanceMeters > 0.0) {
+        ((effectiveDistanceMeters * 100.0) / effectiveSteps.toDouble()).roundToInt()
     } else {
         null
     }
