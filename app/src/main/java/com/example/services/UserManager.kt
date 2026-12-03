@@ -29,27 +29,45 @@ object UserManager {
             .apply()
     }
 
-    private val defaultActiveUser = AppUser(
-        id = "user_demo_2",
-        email = "esnaider.barbosa@gmail.com",
-        cpf = "987.654.321-01",
-        nome = "Esnaider Barbosa",
+    private const val LOCAL_DEFAULT_USER_ID = "local_default_user"
+
+    private fun createDefaultLocalUser(now: Long = System.currentTimeMillis()): AppUser = AppUser(
+        id = LOCAL_DEFAULT_USER_ID,
+        email = "atleta@local.app",
+        cpf = "",
+        nome = "Atleta",
         nivelAcesso = "INTERMEDIARIO",
         status = "ATIVO",
-        createdAt = System.currentTimeMillis() - 86400000L * 10,
-        lastLogin = System.currentTimeMillis()
+        createdAt = now,
+        lastLogin = now
     )
+
+    private val defaultActiveUser: AppUser = if (com.example.BuildConfig.DEBUG) {
+        AppUser(
+            id = "user_demo_2",
+            email = "esnaider.barbosa@gmail.com",
+            cpf = "987.654.321-01",
+            nome = "Esnaider Barbosa",
+            nivelAcesso = "INTERMEDIARIO",
+            status = "ATIVO",
+            createdAt = System.currentTimeMillis() - 86400000L * 10,
+            lastLogin = System.currentTimeMillis()
+        )
+    } else {
+        createDefaultLocalUser()
+    }
 
     private val _currentUser = MutableStateFlow<AppUser?>(defaultActiveUser)
     val currentUser: StateFlow<AppUser?> = _currentUser
 
-    // Initialize session and seed the database with the Superuser admin account and mock users
+    // Initialize session: seed mock users only in DEBUG; initialize default active local profile in RELEASE
     suspend fun init(context: Context) {
         val db = AppDatabase.getDatabase(context)
         val dao = db.accessControlDao()
+        val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        // 1. Seed Superuser only in DEBUG builds
         if (com.example.BuildConfig.DEBUG) {
+            // 1. Seed Superuser only in DEBUG builds
             val superuserEmail = "admin@email.com"
             val existingAdmin = dao.getUserByEmail(superuserEmail)
             if (existingAdmin == null) {
@@ -66,55 +84,77 @@ object UserManager {
                 dao.insertUser(adminUser)
                 Log.d(TAG, "Superuser seed success")
             }
-        }
 
-        // 2. Seed some demo users and requests for the admin panel preview
-        val demoUsers = listOf(
-            AppUser("user_demo_1", "joao.silva@email.com", "123.456.789-09", "João da Silva", "BASICO", "ATIVO", System.currentTimeMillis() - 86400000 * 3, System.currentTimeMillis() - 3600000),
-            AppUser("user_demo_2", "maria.oliveira@email.com", "987.654.321-01", "Maria Oliveira", "INTERMEDIARIO", "ATIVO", System.currentTimeMillis() - 86400000 * 10, System.currentTimeMillis() - 12000000),
-            AppUser("user_demo_3", "carlos.souza@email.com", "111.222.333-44", "Carlos Souza", "BASICO", "PENDENTE", System.currentTimeMillis() - 3600000 * 2, 0),
-            AppUser("user_demo_4", "ana.santos@email.com", "555.666.777-88", "Ana Santos", "INTERMEDIARIO", "BLOQUEADO", System.currentTimeMillis() - 86400000 * 5, System.currentTimeMillis() - 86400000, motivoBloqueio = "Inadimplência de mensalidade")
-        )
+            // 2. Seed demo users and requests only in DEBUG builds
+            val demoUsers = listOf(
+                AppUser("user_demo_1", "joao.silva@email.com", "123.456.789-09", "João da Silva", "BASICO", "ATIVO", System.currentTimeMillis() - 86400000 * 3, System.currentTimeMillis() - 3600000),
+                AppUser("user_demo_2", "maria.oliveira@email.com", "987.654.321-01", "Maria Oliveira", "INTERMEDIARIO", "ATIVO", System.currentTimeMillis() - 86400000 * 10, System.currentTimeMillis() - 12000000),
+                AppUser("user_demo_3", "carlos.souza@email.com", "111.222.333-44", "Carlos Souza", "BASICO", "PENDENTE", System.currentTimeMillis() - 3600000 * 2, 0),
+                AppUser("user_demo_4", "ana.santos@email.com", "555.666.777-88", "Ana Santos", "INTERMEDIARIO", "BLOQUEADO", System.currentTimeMillis() - 86400000 * 5, System.currentTimeMillis() - 86400000, motivoBloqueio = "Inadimplência de mensalidade")
+            )
 
-        for (u in demoUsers) {
-            if (dao.getUserById(u.id) == null) {
-                dao.insertUser(u)
-                if (u.status == "PENDENTE") {
-                    dao.insertRequest(
-                        AccessRequest(
-                            id = UUID.randomUUID().toString(),
-                            userId = u.id,
-                            nome = u.nome,
-                            email = u.email,
-                            cpf = u.cpf,
-                            tipo = "REGISTRO",
-                            nivelSolicitado = "BASICO",
-                            createdAt = u.createdAt,
-                            status = "PENDENTE",
-                            observacoes = "Novo cadastro via aplicativo"
+            for (u in demoUsers) {
+                if (dao.getUserById(u.id) == null) {
+                    dao.insertUser(u)
+                    if (u.status == "PENDENTE") {
+                        dao.insertRequest(
+                            AccessRequest(
+                                id = UUID.randomUUID().toString(),
+                                userId = u.id,
+                                nome = u.nome,
+                                email = u.email,
+                                cpf = u.cpf,
+                                tipo = "REGISTRO",
+                                nivelSolicitado = "BASICO",
+                                createdAt = u.createdAt,
+                                status = "PENDENTE",
+                                observacoes = "Novo cadastro via aplicativo"
+                            )
                         )
-                    )
+                    }
                 }
             }
-        }
 
-        // 3. Restore session or automatically login active demo user to bypass login screen
-        val sharedPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        var savedUserId = sharedPrefs.getString(KEY_LOGGED_IN_USER_ID, null)
-        if (savedUserId == null) {
-            savedUserId = "user_demo_2" // Auto-login "Maria Oliveira" (INTERMEDIARIO, ATIVO)
-            sharedPrefs.edit().putString(KEY_LOGGED_IN_USER_ID, savedUserId).apply()
-        }
-        val user = dao.getUserById(savedUserId)
-        if (user != null && user.status == "ATIVO") {
-            _currentUser.value = user
-            dao.insertUser(user.copy(lastLogin = System.currentTimeMillis()))
+            // 3. Restore session or automatically login active demo user in DEBUG builds
+            var savedUserId = sharedPrefs.getString(KEY_LOGGED_IN_USER_ID, null)
+            if (savedUserId == null) {
+                savedUserId = "user_demo_2"
+                sharedPrefs.edit().putString(KEY_LOGGED_IN_USER_ID, savedUserId).apply()
+            }
+            val user = dao.getUserById(savedUserId)
+            if (user != null && user.status == "ATIVO") {
+                _currentUser.value = user
+                dao.insertUser(user.copy(lastLogin = System.currentTimeMillis()))
+            } else {
+                val fallbackUser = dao.getUserById("user_demo_2")
+                if (fallbackUser != null) {
+                    _currentUser.value = fallbackUser
+                    sharedPrefs.edit().putString(KEY_LOGGED_IN_USER_ID, "user_demo_2").apply()
+                }
+            }
         } else {
-            // Fallback to active demo user if user is null or blocked
-            val fallbackUser = dao.getUserById("user_demo_2")
-            if (fallbackUser != null) {
-                _currentUser.value = fallbackUser
-                sharedPrefs.edit().putString(KEY_LOGGED_IN_USER_ID, "user_demo_2").apply()
+            // Release builds: never seed or auto-login demo users; ensure a default local active profile
+            val savedUserId = sharedPrefs.getString(KEY_LOGGED_IN_USER_ID, null)
+            val savedUser = if (savedUserId != null && !savedUserId.startsWith("user_demo_")) {
+                dao.getUserById(savedUserId)
+            } else {
+                null
+            }
+
+            if (savedUser != null && savedUser.status == "ATIVO") {
+                val refreshed = savedUser.copy(lastLogin = System.currentTimeMillis())
+                _currentUser.value = refreshed
+                dao.insertUser(refreshed)
+            } else {
+                val existingLocal = dao.getUserById(LOCAL_DEFAULT_USER_ID)
+                val localUser = if (existingLocal != null && existingLocal.status == "ATIVO") {
+                    existingLocal.copy(lastLogin = System.currentTimeMillis())
+                } else {
+                    createDefaultLocalUser()
+                }
+                dao.insertUser(localUser)
+                _currentUser.value = localUser
+                sharedPrefs.edit().putString(KEY_LOGGED_IN_USER_ID, LOCAL_DEFAULT_USER_ID).apply()
             }
         }
     }

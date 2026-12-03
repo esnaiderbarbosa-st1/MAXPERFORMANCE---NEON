@@ -54,23 +54,7 @@ object DeveloperTools {
         )
 
         // Seed Exercises
-        seedExercises(db)
-    }
-
-    // 2. Seed Exercises database table
-    suspend fun seedExercises(db: AppDatabase) {
-        val exercises = TemplatesAndExercises.ALL_EXERCISES
-        for (ex in exercises) {
-            db.customExerciseDao().insertCustomExercise(
-                CustomExerciseEntity(
-                    id = ex.id,
-                    name = ex.name,
-                    category = ex.category,
-                    description = ex.description,
-                    difficulty = ex.difficulty
-                )
-            )
-        }
+        com.example.data.database.ExerciseSeeder.seedExercises(db)
     }
 
     // 3. Generate History

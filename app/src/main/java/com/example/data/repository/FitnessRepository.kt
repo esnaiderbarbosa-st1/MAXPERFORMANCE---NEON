@@ -376,7 +376,7 @@ class FitnessRepository(private val db: AppDatabase) {
 
         // Garante que as novas máquinas e exercícios nativos estejam sincronizados
         runCatching {
-            com.example.utils.DeveloperTools.seedExercises(db)
+            com.example.data.database.ExerciseSeeder.seedExercises(db)
         }
     }
 }

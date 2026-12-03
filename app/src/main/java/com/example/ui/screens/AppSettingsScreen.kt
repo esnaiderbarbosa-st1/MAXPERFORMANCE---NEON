@@ -1322,11 +1322,12 @@ fun AppSettingsScreen(
             // =========================================================================
             // 4. FERRAMENTAS DO DESENVOLVEDOR (Incluindo Troca de Perfil de Teste)
             // =========================================================================
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_devtools_card"),
+            if (com.example.BuildConfig.DEBUG) {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_devtools_card"),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = cardBg),
                     border = BorderStroke(1.dp, cardBorder)
@@ -1696,6 +1697,7 @@ fun AppSettingsScreen(
                             }
                         }
                     }
+                }
                 }
             }
 

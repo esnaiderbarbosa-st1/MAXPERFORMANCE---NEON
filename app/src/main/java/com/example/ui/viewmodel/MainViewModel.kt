@@ -1574,21 +1574,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 android.util.Log.e("MAX_PERFORMANCE_DEBUG", "Erro ao inicializar UserManager na abertura do app", e)
             }
-            
-            // Auto-reset when new build is detected (for clean testing as requested)
-            val buildPrefs = app.getSharedPreferences("max_performance_build_prefs", Context.MODE_PRIVATE)
-            val lastBuildId = buildPrefs.getString("last_compiled_build_id", "")
-            val currentBuildId = "build_rev_2026_06_28_03_v1" // Increment whenever we change the APK
-            if (lastBuildId != currentBuildId) {
-                try {
-                    repository.clearHistory()
-                    buildPrefs.edit().putString("last_compiled_build_id", currentBuildId).apply()
-                    android.util.Log.d("MAX_PERFORMANCE_DEBUG", "Detected new APK build $currentBuildId! Resetting history and records for clean testing.")
-                } catch (e: Exception) {
-                    android.util.Log.e("MAX_PERFORMANCE_DEBUG", "Failed to auto-reset on new build", e)
-                }
-            }
-            
             try {
                 // Automatically initialize user "Usuário Teste" and prepopulate mock database
                 repository.initDefaultTestUser()
@@ -1893,7 +1878,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.saveProfile(updated)
             
             // Seed default exercises but do NOT create the ABCDE routine automatically (database starts empty)
-            com.example.utils.DeveloperTools.seedExercises(db)
+            com.example.data.database.ExerciseSeeder.seedExercises(db)
             // com.example.utils.DeveloperTools.createWorkoutRoutine(db, "ABCDE")
             
             // Transition directly to Home
@@ -4870,78 +4855,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- DEVELOPER MODE OPERATIONS ---
     fun devResetEnvironment() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.resetEnvironment(db, getApplication())
         }
     }
 
     fun devSeedExercises() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
-            com.example.utils.DeveloperTools.seedExercises(db)
+            com.example.data.database.ExerciseSeeder.seedExercises(db)
         }
     }
 
     fun devGenerateHistory(months: Int) {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.generateHistory(db, months)
         }
     }
 
     fun devGenerateSessions(count: Int) {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.generateHistory(db, 12, count)
         }
     }
 
     fun devInsertFakeBioimpedance() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.insertFakeBioimpedance(db)
         }
     }
 
     fun devInsertFakeCardio() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.insertFakeCardio(db)
         }
     }
 
     fun devSimulateLowRecovery() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.simulateLowRecovery(db)
         }
     }
 
     fun devUnlockAllTrophies() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.unlockAllTrophies(db)
         }
     }
 
     fun devCreateWorkoutRoutine(type: String) {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.createWorkoutRoutine(db, type)
         }
     }
 
     fun devClearWorkouts() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.clearWorkouts(db)
         }
     }
 
     fun devClearBioimpedance() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.clearBioimpedance(db)
         }
     }
 
     fun devClearRecovery() {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             com.example.utils.DeveloperTools.clearRecovery(db)
         }
     }
 
     fun devImportAuthorHistory(onResult: (Int) -> Unit) {
+        if (!com.example.BuildConfig.DEBUG) return
         viewModelScope.launch {
             val inserted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.example.utils.DeveloperTools.importAuthorHistory(db)
@@ -4951,6 +4949,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun devAddDefaultTafUpcomingEvent(): Boolean {
+        if (!com.example.BuildConfig.DEBUG) return false
         val defaultTaf = com.example.engine.HybridLoadCoachEngine.buildDefaultTafUpcomingEvent()
         if (_upcomingRaces.value.any { it.id == defaultTaf.id }) {
             return false
