@@ -634,7 +634,7 @@ fun resolveExerciseIllustrationType(exerciseName: String, muscleGroup: String): 
         name.contains("supino") && name.contains("inclinado") ->
             ExerciseIllustrationType.INCLINE_BENCH_PRESS
 
-        name.contains("supino") || group.contains("peito") ->
+        name.contains("supino") || name.contains("smith dual system decline") || (name.contains("decline") && group.contains("peito")) || group.contains("peito") ->
             ExerciseIllustrationType.BENCH_PRESS
 
         name.contains("mergulho") || name.contains("paralela") || name.contains("triceps") || name.contains("testa") || name.contains("skull") || name.contains("frances") || name.contains("kickback") || name.contains("coice") || group.contains("triceps") ->
@@ -740,6 +740,14 @@ fun resolveBiomechanicDrawableCandidates(
     if (normName.contains("agachamento") && normName.contains("sumo")) {
         candidates.add("ex_agachamento_sumo")
     }
+    if (normName.contains("v-squat") || normName.contains("v squat") || normName.contains("agachamento v")) {
+        candidates.add("ex_agachamento_pendulo")
+        candidates.add("ex_agachamento_hack_machine")
+    }
+    if (normName.contains("power assisted") || normName.contains("agachamento articulado")) {
+        candidates.add("ex_agachamento_hack_machine")
+        candidates.add("ex_agachamento_livre")
+    }
     if (normName.contains("hack")) {
         candidates.add("ex_agachamento_hack_machine")
         candidates.add("ex_agachamento_hack")
@@ -790,6 +798,9 @@ fun resolveBiomechanicDrawableCandidates(
     if (normName.contains("elevacao pelvica") && normName.contains("unilateral")) {
         candidates.add("ex_elevacao_pelvica_unilateral")
     }
+    if (normName.contains("booty builder") || normName.contains("standing hip thrust") || normName.contains("elevacao pelvica articulada")) {
+        candidates.add("ex_elevacao_pelvica")
+    }
     if (normName.contains("glute bridge") || normName.contains("ponte de gluteo") || normName.contains("ponte glute") || normName.startsWith("ponte")) {
         candidates.add("ex_ponte_glute_bridge")
         candidates.add("ex_ponte_de_gluteos")
@@ -813,7 +824,7 @@ fun resolveBiomechanicDrawableCandidates(
         candidates.add("ex_remada_cavalinho_barra_t")
         candidates.add("ex_remada_cavalinho")
     }
-    if (normName.contains("remada") && normName.contains("apoio")) {
+    if (normName.contains("remada") && (normName.contains("apoio") || normName.contains("banco inclinado"))) {
         candidates.add("ex_remada_apoio_peito")
         candidates.add("ex_remada_na_maquina")
     } else if (normName.contains("remada") && (normName.contains("maquina") || normName.contains("articulada"))) {
@@ -837,9 +848,9 @@ fun resolveBiomechanicDrawableCandidates(
             else -> candidates.add("ex_encolhimento_ombros")
         }
     }
-    if (normName.contains("supino")) {
+    if (normName.contains("supino") || normName.contains("dual system decline")) {
         when {
-            normName.contains("declinado") -> {
+            normName.contains("declinado") || normName.contains("decline") -> {
                 candidates.add("ex_supino_declinado_barra")
                 candidates.add("ex_supino_maquina")
             }

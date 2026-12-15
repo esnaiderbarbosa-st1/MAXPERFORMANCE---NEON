@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -32,10 +33,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -1113,11 +1117,15 @@ fun ExerciseCardWithState(
     modifier: Modifier = Modifier,
     adjustmentText: String? = null,
     onClick: (() -> Unit)? = null,
-    onOverflowClick: (() -> Unit)? = null
+    onOverflowClick: (() -> Unit)? = null,
+    onSelectAlternative: ((String) -> Unit)? = null
 ) {
     val completedSetsCount = exercise.sets.count { it.completed }
     val totalSetsCount = exercise.sets.size
     val isFullyCompleted = totalSetsCount > 0 && completedSetsCount == totalSetsCount
+    val selectableOptions = remember(exercise.name, exercise.alternatives) {
+        com.example.data.repository.WorkoutProtocolsRepository.getSelectableOptions(exercise)
+    }
 
     val isWarmup = exercise.blockType.equals("Aquecimento", ignoreCase = true) || exercise.name.contains("Aquecimento", ignoreCase = true)
 
@@ -1344,6 +1352,59 @@ fun ExerciseCardWithState(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+
+                if (selectableOptions.size > 1 && onSelectAlternative != null && !isCompleted && !isFullyCompleted) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        selectableOptions.forEachIndexed { optIdx, optName ->
+                            val isSelectedOpt = optName.equals(exercise.name.trim(), ignoreCase = true)
+                            Surface(
+                                color = if (isSelectedOpt) Primary.copy(alpha = 0.2f) else Color(0xFF141820),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelectedOpt) Primary else Color.White.copy(alpha = 0.14f)
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !isSelectedOpt) {
+                                        onSelectAlternative(optName)
+                                    }
+                                    .testTag("presession_alternative_option_${exercise.id}_$optIdx")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (isSelectedOpt) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Selecionado",
+                                            tint = Primary,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = optName,
+                                        color = if (isSelectedOpt) Primary else OnSurfaceDim,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSelectedOpt) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

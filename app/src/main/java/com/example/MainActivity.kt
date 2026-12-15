@@ -308,6 +308,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        fun isActiveGymSessionProtectionEnabled(
+            activeWorkout: com.example.data.model.Workout?,
+            workoutFlowState: com.example.ui.viewmodel.WorkoutFlowState
+        ): Boolean =
+            activeWorkout != null &&
+                workoutFlowState == com.example.ui.viewmodel.WorkoutFlowState.Running
+
         /**
          * Sanity Check Anti-Notificacao Zumbi:
          * Caso o app esteja aberto (ou na tela de resumo pos-treino) sem uma sessao de musculacao
@@ -803,10 +810,10 @@ class MainActivity : ComponentActivity() {
                         updateRunningSessionWindowShield(activity, isRunningHudActive)
                     }
                     LaunchedEffect(activeScreen, isRunningHudActive, activeWorkoutState, workoutFlowState, isPreSessionActive) {
-                        val gymRunningNow = activeScreen == AppScreen.PLAYER &&
-                            activeWorkoutState != null &&
-                            workoutFlowState == com.example.ui.viewmodel.WorkoutFlowState.Running &&
-                            !isPreSessionActive
+                        val gymRunningNow = isActiveGymSessionProtectionEnabled(
+                            activeWorkout = activeWorkoutState,
+                            workoutFlowState = workoutFlowState
+                        )
                         val runRunningNow = isRunningHudActive ||
                             isRunningSessionActive ||
                             com.example.services.RunningTrackingService.isStartPendingActive()

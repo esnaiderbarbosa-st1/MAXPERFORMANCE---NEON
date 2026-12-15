@@ -135,6 +135,32 @@ object WorkoutServiceState {
         }
     }
 
+    fun pauseTempoClock(nowElapsed: Long = SystemClock.elapsedRealtime()) {
+        if (isTempoTimerActive.value && tempoEndElapsedRealtime > 0L) {
+            val rem = kotlin.math.max(0, ((tempoEndElapsedRealtime - nowElapsed + 999L) / 1000L).toInt())
+            tempoTimeRemaining.value = rem
+        }
+        tempoEndElapsedRealtime = 0L
+        isTempoTimerActive.value = false
+    }
+
+    fun resumeTempoClock(nowElapsed: Long = SystemClock.elapsedRealtime()) {
+        val rem = tempoTimeRemaining.value.coerceAtLeast(0)
+        if (rem > 0) {
+            tempoEndElapsedRealtime = nowElapsed + (rem * 1000L)
+            isTempoTimerActive.value = true
+        } else {
+            tempoEndElapsedRealtime = 0L
+            isTempoTimerActive.value = false
+        }
+    }
+
+    fun resetTempoClock() {
+        tempoEndElapsedRealtime = 0L
+        isTempoTimerActive.value = false
+        tempoTimeRemaining.value = tempoTimeTotal.value
+    }
+
     fun computeRemainingRestSeconds(nowElapsed: Long = SystemClock.elapsedRealtime()): Int {
         if (!isRestTimerActive.value || restEndElapsedRealtime <= 0L) return 0
         return kotlin.math.max(0, ((restEndElapsedRealtime - nowElapsed + 999L) / 1000L).toInt())

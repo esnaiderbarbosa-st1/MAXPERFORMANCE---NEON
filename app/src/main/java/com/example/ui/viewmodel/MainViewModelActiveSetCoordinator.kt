@@ -58,7 +58,7 @@ internal fun MainViewModel.recordRpeForSetImpl(exerciseIndex: Int, setIndex: Int
 
 internal fun MainViewModel.persistActiveSessionToRoomImpl() {
     if (!isSessionRecoveryCompleted.get()) return
-    if (workoutFlowState.value != WorkoutFlowState.Running || isPreSessionActive.value) return
+    if (workoutFlowState.value != WorkoutFlowState.Running) return
     val sid = currentSessionId.value
     val exs = activeExercises.value
     val wrk = activeWorkout.value
@@ -558,11 +558,21 @@ internal fun MainViewModel.addSetToExerciseImpl(exerciseIndex: Int) {
 
 internal fun MainViewModel.commitReorderedSessionExercisesImpl(newOrderedList: List<WorkoutExercise>) {
     if (newOrderedList.isEmpty()) return
+    val currentActiveEx = activeExercises.value.getOrNull(currentExerciseIndex.value)
     val recalculatedList = TrainingEngine001.calculateLoadsForSession(
         exercises = newOrderedList,
         context = getApplication<Application>()
     )
     activeExercises.value = recalculatedList
+    if (currentActiveEx != null) {
+        val mappedIdx = recalculatedList.indexOfFirst { ex ->
+            (currentActiveEx.id.isNotBlank() && ex.id == currentActiveEx.id) ||
+                (ex.exerciseId == currentActiveEx.exerciseId && ex.name.equals(currentActiveEx.name, ignoreCase = true))
+        }
+        if (mappedIdx != -1) {
+            currentExerciseIndex.value = mappedIdx
+        }
+    }
     persistActiveSessionToRoom()
     saveActiveSession()
     val msg = "Sequência alterada: cargas reajustadas para a nova curva de fadiga"

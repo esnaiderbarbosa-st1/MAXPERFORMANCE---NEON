@@ -478,6 +478,10 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
         }
     }
 
+    LaunchedEffect(isPreSessionActive) {
+        viewModel.syncTimersFromPhysicalClockOnResume()
+    }
+
     if (isPreSessionActive) {
         PlayerPreSessionSection(
             viewModel = viewModel,
@@ -674,6 +678,13 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                         onOpenReplacementSheet = {
                             replaceExerciseIndex = currentIndex
                             exerciseSearchQuery = ""
+                            AudioSynth.playTickSound()
+                        },
+                        onSelectAlternativeOption = { optionName ->
+                            val realIdx = activeExs.indexOfFirst {
+                                it.id == currentEx.id && it.name == currentEx.name
+                            }.let { if (it != -1) it else currentIndex }
+                            viewModel.selectExerciseAlternative(realIdx, optionName)
                             AudioSynth.playTickSound()
                         }
                     )
@@ -2240,9 +2251,20 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (activeTab == 0) {
-                if (restActive) {
+                val physicalRestRemaining = if (com.example.services.WorkoutServiceState.isRestTimerActive.value &&
+                    com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L
+                ) {
+                    com.example.services.WorkoutServiceState.computeRemainingRestSeconds()
+                } else {
+                    restRemaining
+                }
+                val showPlayerRestOverlay = MainViewModel.shouldShowRestTimer(
+                    isRestTimerActive = restActive,
+                    restRemainingSeconds = physicalRestRemaining
+                )
+                if (showPlayerRestOverlay) {
                     FlowRestOverlay(
-                        restRemaining = restRemaining,
+                        restRemaining = physicalRestRemaining,
                         restTotal = restTotal,
                         nextExercise = displayExercises.getOrNull(currentIndex + 1),
                         onModifyRest = { delta -> viewModel.modifyRestTimer(delta) },

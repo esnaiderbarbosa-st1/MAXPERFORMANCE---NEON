@@ -518,6 +518,7 @@ fun LibraryScreen(viewModel: MainViewModel) {
                                         cornerRadius = 12.dp,
                                         equipment = ex.equipment ?: "",
                                         notes = ex.description,
+                                        illustrationId = ex.illustrationId,
                                         showZoomBadge = true,
                                         enableDetailModalOnTap = true,
                                         modifier = Modifier.size(48.dp)
@@ -602,6 +603,7 @@ fun LibraryScreen(viewModel: MainViewModel) {
                                             cornerRadius = 12.dp,
                                             equipment = ex.equipment ?: "",
                                             notes = ex.description,
+                                            illustrationId = ex.illustrationId,
                                             showZoomBadge = true,
                                             enableDetailModalOnTap = true,
                                             modifier = Modifier.size(48.dp)

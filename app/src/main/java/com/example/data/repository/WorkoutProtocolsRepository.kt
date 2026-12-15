@@ -16,15 +16,15 @@ object WorkoutProtocolsRepository {
             frequency = "3x por semana (Ciclo A → B → C)",
             description = "Força Geral Anti-Fadiga SNC (Zig-Zag Inferior ⇄ Superior) — Máx 1 axial na sessão e prioridade para Torre de Placas/Polias.",
             exercises = listOf(
-                ProtocolExercise("Agachamento Livre com Barra", "ou Leg Press 45° / Hack Squat", 4, "6-10", "1. Perna (Único Axial da Sessão): Mantenha o tronco firme e desça controlando o peso sem valgo dinâmico.", "Quadríceps", restTimeSeconds = 120),
-                ProtocolExercise("Supino Reto com Barra", "ou Supino Reto Máquina (Torre de Placas) / Halteres", 3, "8-10", "2. Superior Empurrar: Escápulas aduzidas no banco, descida controlada até a linha do esterno.", "Peito", restTimeSeconds = 90),
-                ProtocolExercise("Cadeira Flexora Máquina", "ou Mesa Flexora (Torre de Placas)", 3, "10-12", "3. Perna Guiado (Zero Carga Axial): Foque na contração de pico dos isquiotibiais mantendo o quadril apoiado.", "Posterior de Coxa", restTimeSeconds = 75),
-                ProtocolExercise("Remada Sentada na Máquina (Torre de Placas)", "ou Remada Baixa na Polia (Triângulo)", 3, "8-12", "4. Superior Puxar (Torre de Placas • Zero Fadiga Lombar): Puxe focando em espremer as escápulas com tronco estável.", "Costas", restTimeSeconds = 90),
-                ProtocolExercise("Cadeira Extensora", "ou Leg Press Horizontal (Torre de Placas)", 3, "10-12", "5. Perna Guiado: Estímulo tensional limpo para quadríceps sem comprimir a coluna.", "Quadríceps", restTimeSeconds = 75),
-                ProtocolExercise("Desenvolvimento na Máquina", "ou Desenvolvimento com Halteres", 3, "8-12", "6. Ombros Guiado: Empurre com estabilidade escapular sem hiperextender a lombar.", "Ombros", restTimeSeconds = 75),
-                ProtocolExercise("Encolhimento de Ombros com Halteres", "ou Encolhimento com Barra / Smith", 3, "10-12", "7. Trapézio / Cintura Escapular: Eleve as escápulas verticalmente segurando 2s no pico de contração.", "Trapézio", restTimeSeconds = 60),
+                ProtocolExercise("Agachamento Livre com Barra", "ou Agachamento no Smith", 4, "6-10", "1. Perna (Único Axial da Sessão): Mantenha o tronco firme e desça controlando o peso sem valgo dinâmico.", "Quadríceps", restTimeSeconds = 120),
+                ProtocolExercise("Supino Reto com Barra", "ou Supino Máquina", 3, "8-10", "2. Superior Empurrar: Escápulas aduzidas no banco, descida controlada até a linha do esterno.", "Peito", restTimeSeconds = 90),
+                ProtocolExercise("Cadeira Flexora", "ou Mesa Flexora", 3, "10-12", "3. Perna Guiado (Zero Carga Axial): Foque na contração de pico dos isquiotibiais mantendo o quadril apoiado.", "Posterior de Coxa", restTimeSeconds = 75),
+                ProtocolExercise("Remada Sentada na Máquina (Torre de Placas)", "ou Remada Baixa Triângulo", 3, "8-12", "4. Superior Puxar (Torre de Placas • Zero Fadiga Lombar): Puxe focando em espremer as escápulas com tronco estável.", "Costas", restTimeSeconds = 90),
+                ProtocolExercise("Cadeira Extensora", "ou Leg Press Horizontal", 3, "10-12", "5. Perna Guiado: Estímulo tensional limpo para quadríceps sem comprimir a coluna.", "Quadríceps", restTimeSeconds = 75),
+                ProtocolExercise("Desenvolvimento na Máquina", "ou Desenvolvimento Halteres", 3, "8-12", "6. Ombros Guiado: Empurre com estabilidade escapular sem hiperextender a lombar.", "Ombros", restTimeSeconds = 75),
+                ProtocolExercise("Encolhimento Halteres", "ou Encolhimento com Barra", 3, "10-12", "7. Trapézio / Cintura Escapular: Eleve as escápulas verticalmente segurando 2s no pico de contração.", "Trapézio", restTimeSeconds = 60),
                 ProtocolExercise("Panturrilha em Pé na Máquina", "ou Panturrilha no Leg Press", 4, "12-15", "8. Panturrilha: Amplitude máxima no alongamento do tendão de Aquiles e pausa de 1s no topo.", "Panturrilha", restTimeSeconds = 60),
-                ProtocolExercise("Tríceps Corda na Polia", "ou Rosca Direta na Polia", 3, "10-12", "9. Braços / Finalizador na Polia: Extensão completa com tensão contínua do cabo.", "Tríceps", restTimeSeconds = 60)
+                ProtocolExercise("Tríceps Corda Polia", "ou Tríceps Pulley Barra", 3, "10-12", "9. Braços / Finalizador na Polia: Extensão completa com tensão contínua do cabo.", "Tríceps", restTimeSeconds = 60)
             )
         ),
         WorkoutProtocol(
@@ -34,15 +34,15 @@ object WorkoutProtocolsRepository {
             frequency = "3x por semana (Ciclo A → B → C)",
             description = "Ênfase Tronco / Upper + Pernas Guiado (Zig-Zag Inferior ⇄ Superior) — Zero carga axial na coluna, ideal pós-corrida.",
             exercises = listOf(
-                ProtocolExercise("Cadeira Extensora", "ou Leg Press Horizontal (Torre de Placas)", 3, "10-12", "1. Perna Guiado: Estímulo controlado de quadríceps em torre de placas sem impacto articular.", "Quadríceps", restTimeSeconds = 75),
-                ProtocolExercise("Supino Declinado Máquina Total Health", "ou Supino Inclinado com Halteres / Supino Máquina", 3, "8-12", "2. Superior Empurrar: Máquina articulada convergente ou halteres com controle excêntrico.", "Peito", restTimeSeconds = 90),
-                ProtocolExercise("Cadeira Flexora", "ou Mesa Flexora Máquina (Torre de Placas)", 3, "10-12", "3. Perna Posterior Guiado: Controle excêntrico suave para proteção e irrigação dos isquiotibiais.", "Posterior de Coxa", restTimeSeconds = 75),
+                ProtocolExercise("Cadeira Extensora", "ou Leg Press Horizontal", 3, "10-12", "1. Perna Guiado: Estímulo controlado de quadríceps em torre de placas sem impacto articular.", "Quadríceps", restTimeSeconds = 75),
+                ProtocolExercise("Supino Declinado Máquina Total Health", "ou Supino Máquina", 3, "8-12", "2. Superior Empurrar: Máquina articulada convergente com controle excêntrico.", "Peito", restTimeSeconds = 90),
+                ProtocolExercise("Cadeira Flexora", "ou Mesa Flexora", 3, "10-12", "3. Perna Posterior Guiado: Controle excêntrico suave para proteção e irrigação dos isquiotibiais.", "Posterior de Coxa", restTimeSeconds = 75),
                 ProtocolExercise("Puxada Alta na Polia", "ou Puxada Alta Máquina Anilhas", 4, "8-12", "4. Superior Puxar (Torre de Placas): Puxe a barra em direção ao peito conduzindo a força pelos cotovelos.", "Costas", restTimeSeconds = 90),
-                ProtocolExercise("Puxada Alta Máquina Anilhas", "ou Remada Sentada na Máquina (Torre de Placas)", 3, "8-12", "5. Dorsal Densidade Guiada: Tracionamento dorsal sem sobrecarregar a lombar.", "Costas", restTimeSeconds = 90),
-                ProtocolExercise("Elevação Lateral com Halteres", "ou Elevação Lateral na Polia", 3, "12-15", "6. Ombros: Eleve até a altura dos ombros mantendo controle na descida.", "Ombros", restTimeSeconds = 60),
-                ProtocolExercise("Face Pull na Polia com Corda", "ou Encolhimento de Ombros com Halteres", 3, "12-15", "7. Trapézio / Cintura Escapular: Puxe a corda na direção da testa com rotação externa e retração escapular.", "Trapézio", restTimeSeconds = 60),
-                ProtocolExercise("Panturrilha no Leg Press", "ou Panturrilha Sentado na Máquina", 4, "12-15", "8. Panturrilha: Empurre com a ponta dos pés controlando a fase excêntrica sem quicar.", "Panturrilha", restTimeSeconds = 60),
-                ProtocolExercise("Rosca Martelo com Halteres", "ou Rosca Direta na Polia", 3, "10-12", "9. Braços: Pegada neutra focando no braquial e braquiorradial.", "Bíceps", restTimeSeconds = 60)
+                ProtocolExercise("Remada Sentada na Máquina (Torre de Placas)", "ou Remada Sentada Articulada (Disco — Ultrawod)", 3, "8-12", "5. Dorsal Densidade Guiada: Tracionamento dorsal horizontal sem sobrecarregar a lombar.", "Costas", restTimeSeconds = 90),
+                ProtocolExercise("Elevação Lateral Halteres", "ou Elevação Lateral na Polia", 3, "12-15", "6. Ombros: Eleve até a altura dos ombros mantendo controle na descida.", "Ombros", restTimeSeconds = 60),
+                ProtocolExercise("Face Pull", "ou Remada Alta Polia", 3, "12-15", "7. Trapézio / Cintura Escapular: Puxe a corda na direção da testa com rotação externa e retração escapular.", "Trapézio", restTimeSeconds = 60),
+                ProtocolExercise("Panturrilha no Leg Press", "ou Panturrilha Sentado", 4, "12-15", "8. Panturrilha: Empurre com a ponta dos pés controlando a fase excêntrica sem quicar.", "Panturrilha", restTimeSeconds = 60),
+                ProtocolExercise("Rosca Martelo", "ou Rosca Alternada Halteres", 3, "10-12", "9. Braços: Trabalho com halteres focando no braquial e bíceps.", "Bíceps", restTimeSeconds = 60)
             )
         ),
         WorkoutProtocol(
@@ -53,14 +53,14 @@ object WorkoutProtocolsRepository {
             description = "Ênfase Posterior / Glúteos Anti-Fadiga SNC (Zig-Zag Inferior ⇄ Superior) — RDL como único axial e costura alternada com superiores.",
             exercises = listOf(
                 ProtocolExercise("Terra Romeno com Barra (RDL)", "ou Stiff com Barra", 4, "8-10", "1. Perna (Único Axial da Sessão): Coluna perfeitamente neutra e peito aberto, descendo a barra rente às canelas.", "Posterior de Coxa", restTimeSeconds = 120),
-                ProtocolExercise("Supino Inclinado com Halteres", "ou Supino Inclinado na Máquina", 3, "8-12", "2. Superior Empurrar (Descanso Lombar): Composto multiarticular com banco a 30°-45° (carga por cada halter).", "Peito", restTimeSeconds = 90),
-                ProtocolExercise("Standing Hip Thrust", "ou Elevação Pélvica na Máquina", 3, "8-12", "3. Perna / Glúteo: Extensão potente de quadril focando em glúteos com zero compressão axial.", "Glúteos", restTimeSeconds = 90),
-                ProtocolExercise("Remada Sentada na Máquina (Torre de Placas)", "ou Remada Baixa na Polia (Triângulo)", 3, "8-12", "4. Superior Puxar (Torre de Placas • Zero Carga Axial Lombar): Tracionamento dorsal guiado poupando o SNC e eretores da espinha.", "Costas", restTimeSeconds = 90),
-                ProtocolExercise("Leg Press Horizontal", "ou Cadeira Extensora (Torre de Placas)", 3, "10-12", "5. Perna Guiado: Empuxo horizontal guiado na máquina com coluna totalmente apoiada.", "Quadríceps", restTimeSeconds = 90),
-                ProtocolExercise("Desenvolvimento na Máquina", "ou Desenvolvimento com Halteres", 3, "10-12", "6. Ombros Guiado: Empurre acima da cabeça mantendo o abdômen contraído e costas apoiadas.", "Ombros", restTimeSeconds = 75),
-                ProtocolExercise("Remada Alta na Polia", "ou Encolhimento de Ombros com Halteres", 3, "10-12", "7. Trapézio / Cintura Escapular: Tracionamento vertical controlado focando em trapézio superior e deltoide lateral.", "Trapézio", restTimeSeconds = 60),
-                ProtocolExercise("Panturrilha Sentado na Máquina", "ou Panturrilha em Pé na Máquina", 4, "12-15", "8. Panturrilha: Estímulo direto no sóleo e gastrocnêmio com pausa no alongamento máximo.", "Panturrilha", restTimeSeconds = 60),
-                ProtocolExercise("Abdominal Infra Solo", "ou Prancha Isométrica", 3, "12-15", "9. Core (Peso Corporal): Eleve o quadril do solo controladamente para ativação completa do abdômen inferior.", "Abdominais", restTimeSeconds = 45)
+                ProtocolExercise("Supino Inclinado Halteres", "ou Supino Inclinado com Barra", 3, "8-12", "2. Superior Empurrar (Descanso Lombar): Composto multiarticular com banco a 30°-45°.", "Peito", restTimeSeconds = 90),
+                ProtocolExercise("Standing Hip Thrust", "ou Elevação Pélvica Articulada (Disco — Total Health)", 3, "8-12", "3. Perna / Glúteo: Extensão potente de quadril focando em glúteos com zero compressão axial.", "Glúteos", restTimeSeconds = 90),
+                ProtocolExercise("Remada Sentada na Máquina (Torre de Placas)", "ou Remada Baixa Triângulo", 3, "8-12", "4. Superior Puxar (Torre de Placas • Zero Carga Axial Lombar): Tracionamento dorsal guiado poupando o SNC e eretores da espinha.", "Costas", restTimeSeconds = 90),
+                ProtocolExercise("Leg Press Horizontal", "ou Cadeira Extensora", 3, "10-12", "5. Perna Guiado: Empuxo guiado na máquina com coluna totalmente apoiada.", "Quadríceps", restTimeSeconds = 90),
+                ProtocolExercise("Desenvolvimento na Máquina", "ou Desenvolvimento Halteres", 3, "10-12", "6. Ombros Guiado: Empurre acima da cabeça mantendo o abdômen contraído e costas apoiadas.", "Ombros", restTimeSeconds = 75),
+                ProtocolExercise("Remada Alta Polia", "ou Face Pull", 3, "10-12", "7. Trapézio / Cintura Escapular: Tracionamento vertical controlado focando em trapézio superior e deltoide posterior.", "Trapézio", restTimeSeconds = 60),
+                ProtocolExercise("Panturrilha Sentado", "ou Panturrilha em Pé na Máquina", 4, "12-15", "8. Panturrilha: Estímulo direto no sóleo e gastrocnêmio com pausa no alongamento máximo.", "Panturrilha", restTimeSeconds = 60),
+                ProtocolExercise("Abdominal Infra Solo", "ou Elevação de Pernas no Solo", 3, "12-15", "9. Core (Peso Corporal): Eleve o quadril do solo controladamente para ativação completa do abdômen inferior.", "Abdominais", restTimeSeconds = 45)
             )
         ),
         WorkoutProtocol(
@@ -70,16 +70,16 @@ object WorkoutProtocolsRepository {
             frequency = "5x por semana (SEG a SEX)",
             description = "Divisão de alta frequência separada por padrões de empurrar, puxar e membros inferiores.",
             exercises = listOf(
-                ProtocolExercise("Supino Inclinado Barra", "ou Supino Reto com Halteres", 4, "8-10", "Sessões de Superior (SEG/QUI): Foco no peitoral e deltoides.", "Peito", restTimeSeconds = 90),
-                ProtocolExercise("Puxada Articulada", "ou Remada Baixa Pegada Aberta", 4, "8-12", "Sessões de Inferior/Costas (TER/SEX): Foco na largura e densidade de dorsais.", "Costas", restTimeSeconds = 90),
-                ProtocolExercise("Agachamento / Leg Press", "ou Agachamento Hack", 4, "8-10", "Sessão de Pernas (QUA): Base pesada para quadríceps e glúteos.", "Quadríceps", restTimeSeconds = 120),
-                ProtocolExercise("Elevação Lateral Halteres", "ou Elevação Lateral Polia", 4, "12-15", "Desenvolvimento dos deltoides laterais para proporção física.", "Ombros", restTimeSeconds = 60),
-                ProtocolExercise("Encolhimento com Halteres / Face Pull", "ou Remada Alta na Polia", 3, "12-15", "Trapézio e estabilidade da cintura escapular.", "Trapézio", restTimeSeconds = 60),
-                ProtocolExercise("Stiff / Mesa Flexora", "ou Cadeira Flexora", 4, "10-12", "Fortalecimento intenso de isquiotibiais e glúteos.", "Posterior de Coxa", restTimeSeconds = 90),
+                ProtocolExercise("Supino Inclinado com Barra", "ou Supino Inclinado Halteres", 4, "8-10", "Sessões de Superior (SEG/QUI): Foco no peitoral superior e deltoide anterior.", "Peito", restTimeSeconds = 90),
+                ProtocolExercise("Puxada Alta Máquina Anilhas", "ou Puxada Alta na Polia", 4, "8-12", "Sessões de Inferior/Costas (TER/SEX): Foco na largura e densidade de dorsais.", "Costas", restTimeSeconds = 90),
+                ProtocolExercise("Agachamento Livre Barra", "ou Agachamento no Smith", 4, "8-10", "Sessão de Pernas (QUA): Base pesada para quadríceps e glúteos.", "Quadríceps", restTimeSeconds = 120),
+                ProtocolExercise("Elevação Lateral Halteres", "ou Elevação Lateral na Polia", 4, "12-15", "Desenvolvimento dos deltoides laterais para proporção física.", "Ombros", restTimeSeconds = 60),
+                ProtocolExercise("Encolhimento Halteres", "ou Encolhimento com Barra", 3, "12-15", "Hipertrofia e força de trapézio superior com contração de pico.", "Trapézio", restTimeSeconds = 60),
+                ProtocolExercise("Mesa Flexora", "ou Cadeira Flexora", 4, "10-12", "Fortalecimento isolado de isquiotibiais na flexão de joelho.", "Posterior de Coxa", restTimeSeconds = 90),
                 ProtocolExercise("Panturrilha em Pé na Máquina", "ou Panturrilha Sentado", 4, "12-15", "Trabalho direto de gastrocnêmio e sóleo.", "Panturrilha", restTimeSeconds = 60),
-                ProtocolExercise("Supino Fechado / Tríceps Corda", "ou Tríceps Francês na Polia", 3, "10-12", "Isolamento das 3 cabeças do tríceps.", "Tríceps", restTimeSeconds = 60),
-                ProtocolExercise("Rosca Direta / Rosca Martelo", "ou Rosca Scott", 3, "10-12", "Desenvolvimento de bíceps e braquial.", "Bíceps", restTimeSeconds = 60),
-                ProtocolExercise("Abdominal Prancha / Infra", "ou Abdominal Polia", 3, "30-45s / 15 reps", "Estabilização de core e força abdominal.", "Abdominais", restTimeSeconds = 45)
+                ProtocolExercise("Tríceps Corda Polia", "ou Tríceps Pulley Barra", 3, "10-12", "Isolamento das 3 cabeças do tríceps na polia.", "Tríceps", restTimeSeconds = 60),
+                ProtocolExercise("Rosca Direta Barra W", "ou Rosca Scott Barra W", 3, "10-12", "Desenvolvimento de bíceps e braquial com barra W.", "Bíceps", restTimeSeconds = 60),
+                ProtocolExercise("Prancha Isométrica", "ou Prancha Lateral", 3, "30-45s", "Estabilização isométrica de core e controle lombar.", "Abdominais", restTimeSeconds = 45)
             )
         ),
         WorkoutProtocol(
@@ -91,7 +91,7 @@ object WorkoutProtocolsRepository {
             exercises = listOf(
                 ProtocolExercise("Mobilidade de Quadril 90/90 e Cápsula Articular", "ou Alongamento Borboleta", 2, "10-12", "Movimento controlado de rotação interna e externa do quadril, mantendo o peito ereto.", "Mobilidade", restTimeSeconds = 45),
                 ProtocolExercise("Rotação Torácica e Abertura Escapular no Solo", "ou Rotação Torácica em 4 Apoios", 2, "10-12", "Apoie os joelhos e alcance longe abrindo a cintura escapular com respiração profunda.", "Mobilidade", restTimeSeconds = 45),
-                ProtocolExercise("Alongamento Dinâmico Posterior e Tornozelo", "ou Descida em Stiff Livre", 2, "12-15", "Mobilize a cadeia posterior e tornozelo suavemente sem forçar o limite doloroso.", "Mobilidade", restTimeSeconds = 45),
+                ProtocolExercise("Alongamento Dinâmico Posterior e Tornozelo", "ou Mobilidade de Tornozelo na Parede", 2, "12-15", "Mobilize a cadeia posterior e tornozelo suavemente sem forçar o limite doloroso.", "Mobilidade", restTimeSeconds = 45),
                 ProtocolExercise("Descompressão Lombar (Cat-Cow e Child's Pose)", "ou Postura da Criança", 2, "10-12", "Alterne flexão e extensão suave da coluna e descanse quadril sobre calcanhares.", "Mobilidade", restTimeSeconds = 45)
             )
         )
@@ -349,15 +349,89 @@ object WorkoutProtocolsRepository {
         }
     }
 
-    private fun buildProtocolExerciseNotes(ex: ProtocolExercise): String {
-        val cleanTip = ex.tip.trim()
-        val cleanAlt = ex.alternatives?.trim().orEmpty()
+    fun parseAlternativeOptions(alternatives: String?): List<String> {
+        val raw = alternatives?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyList()
+        return raw
+            .split(Regex("""\s*(?:,|;|\||/|\bou\b)\s*""", RegexOption.IGNORE_CASE))
+            .map { part ->
+                part.trim()
+                    .replace(Regex("""^(?i)ou\s+"""), "")
+                    .trim()
+            }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+    }
+
+    fun getSelectableOptions(exercise: WorkoutExercise): List<String> {
+        val primary = exercise.name.trim()
+        val alts = parseAlternativeOptions(exercise.alternatives)
+        if (alts.isEmpty()) return if (primary.isNotBlank()) listOf(primary) else emptyList()
+        return (listOf(primary) + alts)
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+    }
+
+    fun resolveCatalogExercise(optionName: String): com.example.data.model.Exercise? {
+        val clean = optionName.trim()
+        if (clean.isEmpty()) return null
+        val all = com.example.constants.TemplatesAndExercises.ALL_EXERCISES
+        all.firstOrNull { it.name.trim().equals(clean, ignoreCase = true) }?.let { return it }
+
+        fun normalizeOption(str: String): String {
+            return str.trim().lowercase()
+                .replace("(rdl)", "")
+                .replace("(torre de placas)", "")
+                .replace("(pico 2s)", "")
+                .replace("terra romeno com barra", "terra romeno")
+                .replace("levantamento terra romeno", "terra romeno")
+                .replace(Regex("""leg press 45(?:\s*graus)?\b"""), "leg press 45 graus")
+                .replace("panturrilha em pé na máquina", "panturrilha em pé")
+                .replace("remada baixa na polia (triângulo)", "remada baixa triângulo")
+                .replace("tríceps corda na polia", "tríceps corda polia")
+                .replace("encolhimento de ombros com halteres", "encolhimento halteres")
+                .replace(Regex("""\b(com|na|no|de|da|do)\b"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
+
+        val normTarget = normalizeOption(clean)
+        val targetLower = clean.lowercase()
+        val targetIsDumbbell = targetLower.contains("halter")
+        val targetIsBarbell = targetLower.contains("barra") || targetLower.contains("rdl")
+        val targetIsCable = targetLower.contains("polia") || targetLower.contains("cabo") || targetLower.contains("pulley")
+        val targetIsSmith = targetLower.contains("smith")
+
+        return all.firstOrNull { ex ->
+            val exLower = ex.name.lowercase()
+            val exEquipLower = ex.equipment.lowercase()
+            val exIsDumbbell = exLower.contains("halter") || exEquipLower.contains("halter")
+            val exIsBarbell = exLower.contains("barra") || exEquipLower.contains("barra")
+            val exIsCable = exLower.contains("polia") || exLower.contains("cabo") || exLower.contains("pulley") || exEquipLower.contains("polia")
+            val exIsSmith = exLower.contains("smith") || exEquipLower.contains("smith")
+
+            val compatibleEquip = (!targetIsDumbbell || exIsDumbbell) &&
+                (!targetIsBarbell || exIsBarbell) &&
+                (!targetIsCable || exIsCable) &&
+                (!targetIsSmith || exIsSmith)
+
+            compatibleEquip && normalizeOption(ex.name) == normTarget
+        }
+    }
+
+    fun buildExerciseNotes(tip: String?, alternatives: String?): String {
+        val cleanTip = tip?.trim().orEmpty()
+        val cleanAlt = alternatives?.trim().orEmpty()
         return when {
             cleanTip.isNotEmpty() && cleanAlt.isNotEmpty() -> "$cleanTip | Alternativa: $cleanAlt"
             cleanTip.isNotEmpty() -> cleanTip
             cleanAlt.isNotEmpty() -> "Alternativa: $cleanAlt"
             else -> ""
         }
+    }
+
+    private fun buildProtocolExerciseNotes(ex: ProtocolExercise): String {
+        return buildExerciseNotes(ex.tip, ex.alternatives)
     }
 
     /**
@@ -369,7 +443,9 @@ object WorkoutProtocolsRepository {
         }
         val workoutExercises = protocol.exercises.mapIndexed { index, ex ->
             val parsed = parseProtocolPrescription(ex.reps)
-            val inferredEquip = com.example.utils.WeightCalculator.inferEquipment(ex.name)
+            val catalogMatch = resolveCatalogExercise(ex.name)
+            val inferredEquip = catalogMatch?.equipment?.takeIf { it.isNotBlank() }
+                ?: com.example.utils.WeightCalculator.inferEquipment(ex.name)
             val defaultWeight = if (parsed.executionType == "TEMPO") {
                 0f
             } else {
@@ -392,7 +468,7 @@ object WorkoutProtocolsRepository {
             val cleanAlt = ex.alternatives?.trim()?.takeIf { it.isNotEmpty() }
             WorkoutExercise(
                 id = "ex_proto_${protocol.id}_$index",
-                exerciseId = "ex_proto_${protocol.id}_$index",
+                exerciseId = catalogMatch?.id ?: "ex_proto_${protocol.id}_$index",
                 name = ex.name,
                 category = ex.muscleGroup,
                 sets = setList,
@@ -400,8 +476,10 @@ object WorkoutProtocolsRepository {
                 progressionType = "Linear",
                 movementPattern = ex.muscleGroup,
                 equipment = inferredEquip,
+                exerciseType = catalogMatch?.exerciseType?.takeIf { it.isNotBlank() } ?: "Outros",
                 executionType = parsed.executionType,
                 blockType = if (index < 4) "Principal" else "Acessórios",
+                illustrationId = catalogMatch?.illustrationId,
                 notes = buildProtocolExerciseNotes(ex),
                 repRange = parsed.rawPrescription,
                 minReps = parsed.minReps,

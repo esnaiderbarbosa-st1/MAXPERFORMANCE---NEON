@@ -22,10 +22,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsRun
@@ -409,6 +412,30 @@ fun WorkoutProtocolDetailModal(
     onSetAsActive: (WorkoutProtocol, Boolean) -> Unit = { _, _ -> }
 ) {
     var hybridWithRunning by remember { mutableStateOf(true) }
+    var selectedOptions by remember(protocol.id) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    val effectiveProtocol = remember(protocol, selectedOptions) {
+        if (selectedOptions.isEmpty()) {
+            protocol
+        } else {
+            protocol.copy(
+                exercises = protocol.exercises.mapIndexed { idx, ex ->
+                    val chosen = selectedOptions[idx]
+                    if (chosen == null || chosen.equals(ex.name, ignoreCase = true)) {
+                        ex
+                    } else {
+                        val allOptions = (listOf(ex.name) + WorkoutProtocolsRepository.parseAlternativeOptions(ex.alternatives))
+                            .filter { it.isNotBlank() }
+                            .distinctBy { it.lowercase() }
+                        val remaining = allOptions.filterNot { it.equals(chosen, ignoreCase = true) }
+                        ex.copy(
+                            name = chosen,
+                            alternatives = if (remaining.isEmpty()) null else "ou ${remaining.joinToString(", ")}"
+                        )
+                    }
+                }
+            )
+        }
+    }
 
     ResponsiveDialog(
         visible = true,
@@ -526,7 +553,12 @@ fun WorkoutProtocolDetailModal(
                 itemsIndexed(protocol.exercises) { index, exercise ->
                     ProtocolExerciseCard(
                         index = index + 1,
-                        exercise = exercise
+                        exercise = exercise,
+                        selectedOption = selectedOptions[index] ?: exercise.name,
+                        onSelectOption = { chosen ->
+                            selectedOptions = selectedOptions + (index to chosen)
+                            AudioSynth.playTickSound()
+                        }
                     )
                 }
             }
@@ -625,7 +657,7 @@ fun WorkoutProtocolDetailModal(
 
             // Botão Primário: "INICIAR PROTOCOLO AGORA"
             Button(
-                onClick = { onStartProtocol(protocol) },
+                onClick = { onStartProtocol(effectiveProtocol) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.Transparent,
                     contentColor = Color(0xFF06101E)
@@ -673,8 +705,17 @@ fun WorkoutProtocolDetailModal(
 @Composable
 fun ProtocolExerciseCard(
     index: Int,
-    exercise: ProtocolExercise
+    exercise: ProtocolExercise,
+    selectedOption: String = exercise.name,
+    onSelectOption: ((String) -> Unit)? = null
 ) {
+    val allOptions = remember(exercise.name, exercise.alternatives) {
+        (listOf(exercise.name) + WorkoutProtocolsRepository.parseAlternativeOptions(exercise.alternatives))
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+    }
+    val activeOptionName = allOptions.firstOrNull { it.equals(selectedOption, ignoreCase = true) } ?: exercise.name
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -712,10 +753,10 @@ fun ProtocolExerciseCard(
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
-                        val dynamicFontSize = if (exercise.name.length > 26) 13.sp else 15.sp
-                        val dynamicLineHeight = if (exercise.name.length > 26) 16.sp else 18.sp
+                        val dynamicFontSize = if (activeOptionName.length > 26) 13.sp else 15.sp
+                        val dynamicLineHeight = if (activeOptionName.length > 26) 16.sp else 18.sp
                         Text(
-                            text = exercise.name,
+                            text = activeOptionName,
                             color = Color.White,
                             fontSize = dynamicFontSize,
                             lineHeight = dynamicLineHeight,
@@ -724,7 +765,60 @@ fun ProtocolExerciseCard(
                             overflow = TextOverflow.Ellipsis
                         )
 
-                        if (!exercise.alternatives.isNullOrBlank()) {
+                        if (allOptions.size > 1) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Escolha a variação para executar:",
+                                color = OnSurfaceDim,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                allOptions.forEachIndexed { optIdx, option ->
+                                    val isSelected = option.equals(activeOptionName, ignoreCase = true)
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { onSelectOption?.invoke(option) },
+                                        leadingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Selecionado",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        label = {
+                                            Text(
+                                                text = option,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = Primary.copy(alpha = 0.22f),
+                                            selectedLabelColor = Primary,
+                                            selectedLeadingIconColor = Primary,
+                                            containerColor = SurfaceDim,
+                                            labelColor = Color.White.copy(alpha = 0.85f)
+                                        ),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) Primary else Color.White.copy(alpha = 0.14f)
+                                        ),
+                                        modifier = Modifier.testTag("protocol_option_${index}_$optIdx")
+                                    )
+                                }
+                            }
+                        } else if (!exercise.alternatives.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = exercise.alternatives!!,
@@ -753,7 +847,11 @@ fun ProtocolExerciseCard(
                 }
             }
 
-            // Tag de Séries e Repetições
+            // Tag de Séries e Repetições / Duração
+            val repsUnitLabel = if (
+                exercise.reps.trim().endsWith("s", ignoreCase = true) ||
+                exercise.reps.trim().endsWith("min", ignoreCase = true)
+            ) "DURAÇÃO" else "REPETIÇÕES"
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -765,7 +863,7 @@ fun ProtocolExerciseCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "${exercise.sets} SÉRIES  •  ${exercise.reps} REPETIÇÕES",
+                        text = "${exercise.sets} SÉRIES  •  ${exercise.reps} $repsUnitLabel",
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Black,

@@ -310,4 +310,93 @@ class GymRestTimerPersistenceTest {
         assertEquals("00:00", inactiveState.formattedCountdown)
         assertEquals(0f, inactiveState.progress, 0.001f)
     }
+
+    @Test
+    fun activeGymSessionProtectionEnabled_remainsTrueWhenViewingExerciseListOrOtherTab() {
+        val workout = com.example.data.model.Workout(id = "w_1", name = "Push")
+
+        assertTrue(
+            MainActivity.isActiveGymSessionProtectionEnabled(
+                activeWorkout = workout,
+                workoutFlowState = WorkoutFlowState.Running
+            )
+        )
+        assertFalse(
+            MainActivity.isActiveGymSessionProtectionEnabled(
+                activeWorkout = workout,
+                workoutFlowState = WorkoutFlowState.Idle
+            )
+        )
+        assertFalse(
+            MainActivity.isActiveGymSessionProtectionEnabled(
+                activeWorkout = workout,
+                workoutFlowState = WorkoutFlowState.Finished
+            )
+        )
+        assertFalse(
+            MainActivity.isActiveGymSessionProtectionEnabled(
+                activeWorkout = workout,
+                workoutFlowState = WorkoutFlowState.Abandoned
+            )
+        )
+        assertFalse(
+            MainActivity.isActiveGymSessionProtectionEnabled(
+                activeWorkout = null,
+                workoutFlowState = WorkoutFlowState.Running
+            )
+        )
+    }
+
+    @Test
+    fun physicalClockRecalculation_keepsRestActiveBeforeDeadlineAndCompletesAtZero() {
+        val startElapsed = 1_000_000L
+        WorkoutServiceState.startOrSyncWorkoutClock(
+            initialElapsedSec = 600L,
+            nowElapsed = startElapsed,
+            nowWall = 1_700_000_000_000L
+        )
+        WorkoutServiceState.restTimeTotal.value = 60
+        WorkoutServiceState.restTimeRemaining.value = 60
+        WorkoutServiceState.restEndElapsedRealtime = startElapsed + 60_000L
+        WorkoutServiceState.isRestTimerActive.value = true
+
+        // Simulating user returning from exercise list 22 seconds later
+        val finishedMid = WorkoutServiceState.recalculateNowFromPhysicalClock(startElapsed + 22_000L)
+        assertFalse(finishedMid)
+        assertTrue(WorkoutServiceState.isRestTimerActive.value)
+        assertEquals(38, WorkoutServiceState.restTimeRemaining.value)
+        assertEquals(622L, WorkoutServiceState.workoutDurationSeconds.value)
+
+        // Reaching exact deadline
+        val finishedEnd = WorkoutServiceState.recalculateNowFromPhysicalClock(startElapsed + 60_000L)
+        assertTrue(finishedEnd)
+        assertFalse(WorkoutServiceState.isRestTimerActive.value)
+        assertEquals(0, WorkoutServiceState.restTimeRemaining.value)
+        assertEquals(660L, WorkoutServiceState.workoutDurationSeconds.value)
+    }
+
+    @Test
+    fun tempoClockPauseAndResume_preservesRemainingSecondsAndReanchorsDeadline() {
+        val t0 = 2_000_000L
+        WorkoutServiceState.tempoTimeTotal.value = 45
+        WorkoutServiceState.tempoTimeRemaining.value = 45
+        WorkoutServiceState.tempoEndElapsedRealtime = t0 + 45_000L
+        WorkoutServiceState.isTempoTimerActive.value = true
+
+        WorkoutServiceState.pauseTempoClock(nowElapsed = t0 + 15_000L)
+        assertFalse(WorkoutServiceState.isTempoTimerActive.value)
+        assertEquals(30, WorkoutServiceState.tempoTimeRemaining.value)
+        assertEquals(0L, WorkoutServiceState.tempoEndElapsedRealtime)
+
+        val tResume = t0 + 25_000L
+        WorkoutServiceState.resumeTempoClock(nowElapsed = tResume)
+        assertTrue(WorkoutServiceState.isTempoTimerActive.value)
+        assertEquals(tResume + 30_000L, WorkoutServiceState.tempoEndElapsedRealtime)
+
+        WorkoutServiceState.resetTempoClock()
+        assertFalse(WorkoutServiceState.isTempoTimerActive.value)
+        assertEquals(45, WorkoutServiceState.tempoTimeRemaining.value)
+        assertEquals(0L, WorkoutServiceState.tempoEndElapsedRealtime)
+    }
 }
+

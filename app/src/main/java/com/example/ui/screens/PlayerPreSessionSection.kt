@@ -771,6 +771,12 @@ internal fun PlayerPreSessionSection(
                                     AudioSynth.playTickSound()
                                 } catch (e: Exception) {}
                             },
+                            onSelectAlternative = { optionName ->
+                                viewModel.selectExerciseAlternative(realIdx, optionName)
+                                try {
+                                    AudioSynth.playTickSound()
+                                } catch (e: Exception) {}
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(if (!isCurrentDragging) Modifier.animateItem() else Modifier)

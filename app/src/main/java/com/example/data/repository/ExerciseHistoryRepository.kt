@@ -161,6 +161,7 @@ object ExerciseHistoryRepository {
 
         val result = parsedHistory.mapNotNull { (entry, exercises) ->
             val matchEx = exercises.find { ex ->
+                if (!exerciseNameOrId.contains("/") && ex.name.contains(" / ")) return@find false
                 if (hasEquipmentTypeConflict(exerciseNameOrId, ex.name)) return@find false
                 val exIdMatch = ex.exerciseId.isNotBlank() && (
                     ex.exerciseId.equals(exerciseNameOrId, ignoreCase = true) ||
@@ -270,6 +271,7 @@ object ExerciseHistoryRepository {
                 .sortedByDescending { it.date }
                 .firstNotNullOfOrNull { gs ->
                     val matchedEx = gs.exercises.firstOrNull { ex ->
+                        if (!exerciseNameOrId.contains("/") && ex.name.contains(" / ")) return@firstOrNull false
                         val exLower = ex.name.trim().lowercase()
                         val exIsDumbbell = exLower.contains("halter") || exLower.contains("dumbbell") || ex.equipment.contains("halter", ignoreCase = true)
                         if (qIsDumbbell != exIsDumbbell) return@firstOrNull false

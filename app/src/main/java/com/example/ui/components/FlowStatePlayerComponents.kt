@@ -448,6 +448,7 @@ fun FlowWarmupCard(
 fun FlowCurrentExerciseCard(
     currentExercise: WorkoutExercise,
     onOpenReplacementSheet: () -> Unit,
+    onSelectAlternativeOption: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val maxOrange = Color(0xFF00B0FF)
@@ -455,6 +456,9 @@ fun FlowCurrentExerciseCard(
 
     val topWeight = remember(currentExercise) {
         currentExercise.sets.maxOfOrNull { it.weight } ?: 0f
+    }
+    val selectableOptions = remember(currentExercise.name, currentExercise.alternatives) {
+        com.example.data.repository.WorkoutProtocolsRepository.getSelectableOptions(currentExercise)
     }
 
     Card(
@@ -490,157 +494,223 @@ fun FlowCurrentExerciseCard(
                     )
                 }
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Miniatura 3D/Soft-Glow à esquerda (68.dp x 68.dp, RoundedCornerShape(16.dp))
-                ExerciseIllustrationThumbnail(
-                    exerciseName = currentExercise.name,
-                    muscleGroup = currentExercise.category,
-                    cornerRadius = 16.dp,
-                    showZoomBadge = true,
-                    equipment = currentExercise.equipment,
-                    notes = currentExercise.notes,
-                    illustrationId = currentExercise.illustrationId,
-                    onClick = {
-                        showImageDetailDialog = true
-                    },
-                    modifier = Modifier.size(68.dp)
-                )
-
-                // Coluna de informações à direita (no mesmo card)
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val context = androidx.compose.ui.platform.LocalContext.current
-                    val eqConfigVer by com.example.utils.WeightCalculator.equipmentConfigVersion.collectAsState()
-                    val cleanEquipmentBadge = remember(currentExercise.name, currentExercise.equipment, eqConfigVer) {
-                        com.example.utils.WeightCalculator.formatCleanEquipmentBadgeLabel(
-                            context = context,
-                            exerciseName = currentExercise.name,
-                            fallbackEquipment = currentExercise.equipment
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            val dynamicFontSize = if (currentExercise.name.length > 30) 12.5.sp else if (currentExercise.name.length > 22) 13.5.sp else 15.sp
-                            val dynamicLineHeight = if (currentExercise.name.length > 22) 16.sp else 18.sp
-                            Text(
-                                text = currentExercise.name,
-                                color = Color.White,
-                                fontSize = dynamicFontSize,
-                                lineHeight = dynamicLineHeight,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 2,
-                                softWrap = true,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onOpenReplacementSheet,
-                            modifier = Modifier
-                                .size(26.dp)
-                                .testTag("exercise_replacement_trigger_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Opções do Exercício",
-                                tint = WarmSandText,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    // Meta prescrita em alto contraste (14.5sp SemiBold)
-                    val setsCount = currentExercise.sets.size.coerceAtLeast(1)
-                    val repsSummary = remember(currentExercise.sets) {
-                        val distinctReps = currentExercise.sets.map { it.reps }.distinct()
-                        when {
-                            distinctReps.size == 1 -> "${distinctReps.first()} reps"
-                            distinctReps.isNotEmpty() -> "${distinctReps.minOrNull()}-${distinctReps.maxOrNull()} reps"
-                            else -> "8-12 reps"
-                        }
-                    }
-                    val weightSummary = remember(topWeight, currentExercise.name, currentExercise.equipment) {
-                        when {
-                            topWeight <= 0f -> "Peso Corporal"
-                            topWeight % 1f == 0f -> "${topWeight.toInt()} kg"
-                            else -> "${String.format(java.util.Locale.US, "%.1f", topWeight).replace('.', ',')} kg"
-                        }
-                    }
-                    Text(
-                        text = "$setsCount séries • $repsSummary • $weightSummary • RPE 8",
-                        color = Color(0xFFF1F5F9),
-                        fontSize = 13.5.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        softWrap = true,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("active_exercise_prescribed_target")
+                    // Miniatura 3D/Soft-Glow à esquerda (68.dp x 68.dp, RoundedCornerShape(16.dp))
+                    ExerciseIllustrationThumbnail(
+                        exerciseName = currentExercise.name,
+                        muscleGroup = currentExercise.category,
+                        cornerRadius = 16.dp,
+                        showZoomBadge = true,
+                        equipment = currentExercise.equipment,
+                        notes = currentExercise.notes,
+                        illustrationId = currentExercise.illustrationId,
+                        onClick = {
+                            showImageDetailDialog = true
+                        },
+                        modifier = Modifier.size(68.dp)
                     )
 
-                    // Linha inline: Tag do Grupo Muscular + Categoria Limpa do Equipamento + GymEquipmentVisualizer
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    // Coluna de informações à direita (no mesmo card)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            color = Color(0xFF00B0FF).copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(0.5.dp, Color(0xFF29B6F6).copy(alpha = 0.45f))
-                        ) {
-                            Text(
-                                text = currentExercise.category.uppercase(),
-                                color = Color(0xFF29B6F6),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val eqConfigVer by com.example.utils.WeightCalculator.equipmentConfigVersion.collectAsState()
+                        val cleanEquipmentBadge = remember(currentExercise.name, currentExercise.equipment, eqConfigVer) {
+                            com.example.utils.WeightCalculator.formatCleanEquipmentBadgeLabel(
+                                context = context,
+                                exerciseName = currentExercise.name,
+                                fallbackEquipment = currentExercise.equipment
                             )
                         }
 
-                        Surface(
-                            color = Color(0xFF151922),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(0.5.dp, Color(0xFF00E5FF).copy(alpha = 0.35f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = cleanEquipmentBadge,
-                                color = Color(0xFF00E5FF),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                val dynamicFontSize = if (currentExercise.name.length > 30) 12.5.sp else if (currentExercise.name.length > 22) 13.5.sp else 15.sp
+                                val dynamicLineHeight = if (currentExercise.name.length > 22) 16.sp else 18.sp
+                                Text(
+                                    text = currentExercise.name,
+                                    color = Color.White,
+                                    fontSize = dynamicFontSize,
+                                    lineHeight = dynamicLineHeight,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 2,
+                                    softWrap = true,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            IconButton(
+                                onClick = onOpenReplacementSheet,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .testTag("exercise_replacement_trigger_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Opções do Exercício",
+                                    tint = WarmSandText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
 
-                        Spacer(modifier = Modifier.weight(1f))
+                        // Meta prescrita em alto contraste (14.5sp SemiBold)
+                        val setsCount = currentExercise.sets.size.coerceAtLeast(1)
+                        val repsSummary = remember(currentExercise.sets) {
+                            val distinctReps = currentExercise.sets.map { it.reps }.distinct()
+                            when {
+                                distinctReps.size == 1 -> "${distinctReps.first()} reps"
+                                distinctReps.isNotEmpty() -> "${distinctReps.minOrNull()}-${distinctReps.maxOrNull()} reps"
+                                else -> "8-12 reps"
+                            }
+                        }
+                        val weightSummary = remember(topWeight, currentExercise.name, currentExercise.equipment) {
+                            when {
+                                topWeight <= 0f -> "Peso Corporal"
+                                topWeight % 1f == 0f -> "${topWeight.toInt()} kg"
+                                else -> "${String.format(java.util.Locale.US, "%.1f", topWeight).replace('.', ',')} kg"
+                            }
+                        }
+                        Text(
+                            text = "$setsCount séries • $repsSummary • $weightSummary • RPE 8",
+                            color = Color(0xFFF1F5F9),
+                            fontSize = 13.5.sp,
+                            lineHeight = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            softWrap = true,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("active_exercise_prescribed_target")
+                        )
 
-                        Box(modifier = Modifier.height(26.dp)) {
-                            GymEquipmentVisualizer(
-                                weight = topWeight,
-                                equipment = currentExercise.equipment,
-                                exerciseName = currentExercise.name
-                            )
+                        // Linha inline: Tag do Grupo Muscular + Categoria Limpa do Equipamento + GymEquipmentVisualizer
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                color = Color(0xFF00B0FF).copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.5.dp, Color(0xFF29B6F6).copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = currentExercise.category.uppercase(),
+                                    color = Color(0xFF29B6F6),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+
+                            Surface(
+                                color = Color(0xFF151922),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.5.dp, Color(0xFF00E5FF).copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = cleanEquipmentBadge,
+                                    color = Color(0xFF00E5FF),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            Box(modifier = Modifier.height(26.dp)) {
+                                GymEquipmentVisualizer(
+                                    weight = topWeight,
+                                    equipment = currentExercise.equipment,
+                                    exerciseName = currentExercise.name
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (selectableOptions.size > 1 && onSelectAlternativeOption != null) {
+                    val allSetsCompleted = currentExercise.sets.isNotEmpty() && currentExercise.sets.all { it.completed }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (allSetsCompleted) "Opção registrada:" else "Opção em execução:",
+                            color = WarmSandText.copy(alpha = 0.8f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            selectableOptions.forEachIndexed { optIndex, optionName ->
+                                val isOptionSelected = optionName.equals(currentExercise.name.trim(), ignoreCase = true)
+                                Surface(
+                                    color = if (isOptionSelected) Color(0xFF00B0FF).copy(alpha = 0.22f) else Color(0xFF141820),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isOptionSelected) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.14f)
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !allSetsCompleted && !isOptionSelected) {
+                                            onSelectAlternativeOption(optionName)
+                                        }
+                                        .testTag("active_alternative_option_$optIndex")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (isOptionSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selecionado",
+                                                tint = Color(0xFF00E5FF),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = optionName,
+                                            color = if (isOptionSelected) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.78f),
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isOptionSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -798,7 +868,7 @@ fun FlowRestOverlay(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var livePhysicalRemaining by remember(restRemaining) {
+    var livePhysicalRemaining by remember(restRemaining, restTotal) {
         val physical = com.example.services.WorkoutServiceState.computeRemainingRestSeconds()
         mutableIntStateOf(if (com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L) physical else restRemaining)
     }
@@ -821,7 +891,7 @@ fun FlowRestOverlay(
     }
 
     // Sincronização contínua com SystemClock.elapsedRealtime()
-    LaunchedEffect(restRemaining) {
+    LaunchedEffect(restRemaining, restTotal) {
         while (com.example.services.WorkoutServiceState.isRestTimerActive.value &&
             com.example.services.WorkoutServiceState.restEndElapsedRealtime > 0L
         ) {

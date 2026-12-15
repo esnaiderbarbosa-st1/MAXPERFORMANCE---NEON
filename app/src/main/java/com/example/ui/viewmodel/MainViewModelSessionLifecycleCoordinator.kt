@@ -779,7 +779,7 @@ internal fun MainViewModel.saveActiveSessionImpl() {
         return
     }
 
-    if (isPreActive || flowState != WorkoutFlowState.Running || exercises.isEmpty()) {
+    if (flowState != WorkoutFlowState.Running || exercises.isEmpty()) {
         return
     }
 

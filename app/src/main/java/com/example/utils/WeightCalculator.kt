@@ -132,7 +132,19 @@ object WeightCalculator {
             fullLower.contains("leg press") || fullLower.contains("leg 45") ->
                 "Leg Press (Anilhas)"
 
-            // 3. Halteres (incluindo Agachamento Sumô e Goblet que usam haltere por padrão visual/catálogo)
+            // 3. Smith explícito (ex: Smith Dual System Decline)
+            nameLower.contains("smith") || eqLower.contains("smith") ->
+                "Barra / Smith"
+
+            // 4. Máquina Articulada / Anilhas explícita (deve anteceder Halteres/Polia para que Elevação Lateral Articulada e Remada Baixa Articulada não caiam em Halteres/Polia)
+            fullLower.contains("anilha") || fullLower.contains("articulad") || fullLower.contains("total health") ||
+                fullLower.contains("ultrawod") || fullLower.contains("booty builder") || fullLower.contains("power assisted") ||
+                fullLower.contains("v-squat") || fullLower.contains("agachamento v") ||
+                fullLower.contains("plate_loaded") || fullLower.contains("plate loaded") ||
+                (fullLower.contains("puxada") && (fullLower.contains("máquina") || fullLower.contains("maquina"))) ->
+                "Máquina Articulada / Anilhas"
+
+            // 5. Halteres (incluindo Agachamento Sumô e Goblet que usam haltere por padrão visual/catálogo)
             ((nameLower.contains("agachamento") && (nameLower.contains("sumô") || nameLower.contains("sumo") || nameLower.contains("goblet") || nameLower.contains("globet"))) &&
                 !nameLower.contains("barra") && !nameLower.contains("smith")) ->
                 "Halteres"
@@ -143,20 +155,14 @@ object WeightCalculator {
                 fullLower.contains("rosca alternada") || (fullLower.contains("crucifixo") && !fullLower.contains("máquina") && !fullLower.contains("polia")) ->
                 "Halteres"
 
-            // 4. Máquina Articulada / Anilhas explícita (ex: Puxada Alta Máquina Anilhas, Supino Declinado Máquina Total Health)
-            fullLower.contains("anilha") || fullLower.contains("articulad") || fullLower.contains("total health") ||
-                fullLower.contains("plate_loaded") || fullLower.contains("plate loaded") ||
-                (fullLower.contains("puxada") && (fullLower.contains("máquina") || fullLower.contains("maquina"))) ->
-                "Máquina Articulada / Anilhas"
-
-            // 5. Polia / Torre de Placas
+            // 6. Polia / Torre de Placas
             fullLower.contains("polia") || fullLower.contains("cabo") || fullLower.contains("cable") ||
                 fullLower.contains("pulley") || fullLower.contains("corda") || fullLower.contains("crossover") ||
                 fullLower.contains("cross over") || fullLower.contains("puxada") || fullLower.contains("remada baixa") ||
                 fullLower.contains("face pull") || fullLower.contains("tijolinho") || fullLower.contains("torre") ->
                 "Polia / Torre de Placas"
 
-            // 6. Outras Máquinas Guiadas / Articuladas
+            // 7. Outras Máquinas Guiadas / Articuladas
             fullLower.contains("hack") ||
                 fullLower.contains("cadeira") || fullLower.contains("mesa") || fullLower.contains("extensora") ||
                 fullLower.contains("flexora") || fullLower.contains("abdutora") || fullLower.contains("adutora") ||
@@ -164,7 +170,7 @@ object WeightCalculator {
                 fullLower.contains("máquina") || fullLower.contains("maquina") || fullLower.contains("apoio no peito") ->
                 "Máquina Articulada / Anilhas"
 
-            // 6. Barra / Smith
+            // 8. Barra / Smith
             fullLower.contains("barra") || fullLower.contains("smith") || fullLower.contains("supino") ||
                 fullLower.contains("agachamento") || fullLower.contains("terra") || fullLower.contains("stiff") ||
                 fullLower.contains("rdl") || fullLower.contains("romeno") || fullLower.contains("elevação pélvica") ||
@@ -577,13 +583,14 @@ object WeightCalculator {
             }
             nameLower.contains("agachamento") && !isDumbbell -> return 40.0f
             nameLower.contains("agachamento") && isDumbbell -> return 14.0f
+            nameLower.contains("v-squat") -> return 40.0f
             (nameLower.contains("levantamento terra") || nameLower.contains("terra") || nameLower.contains("romeno") || nameLower.contains("rdl")) && !isDumbbell -> return 40.0f
             (nameLower.contains("terra") || nameLower.contains("romeno") || nameLower.contains("rdl") || nameLower.contains("stiff")) && isDumbbell -> return 14.0f
             nameLower.contains("stiff") -> return 35.0f
             nameLower.contains("elevação pélvica") || nameLower.contains("elevacao pelvica") || nameLower.contains("hip thrust") -> return 40.0f
             nameLower.contains("abdutora") || nameLower.contains("adutora") -> return 30.0f
             nameLower.contains("glúteo") || nameLower.contains("gluteo") -> return if (inferredEq.contains("polia")) 15.0f else 25.0f
-            nameLower.contains("supino declinado") && (nameLower.contains("total health") || isMachineOrCable || nameLower.contains("anilha")) -> return 50.0f
+            (nameLower.contains("supino declinado") || nameLower.contains("decline")) && (nameLower.contains("total health") || isMachineOrCable || nameLower.contains("anilha") || nameLower.contains("smith")) -> return 50.0f
             nameLower.contains("supino") && isDumbbell -> return 14.0f
             nameLower.contains("supino") && isMachineOrCable -> return 50.0f
             nameLower.contains("supino") -> return 35.0f
@@ -917,18 +924,21 @@ object WeightCalculator {
             primaryName.contains("barra") || primaryName.contains("barbell") || primaryName.contains("rdl") || primaryName.contains("romeno") -> return "Barra"
             primaryName.contains("halter") || primaryName.contains("dumbbell") || primaryName.contains("búlgaro") || primaryName.contains("bulgaro") || primaryName.contains("arnold") || primaryName.contains("serrote") || primaryName.contains("martelo") -> return "Halteres"
             primaryName.contains("polia") || primaryName.contains("cabo") || primaryName.contains("cable") || primaryName.contains("pulley") || primaryName.contains("corda") || primaryName.contains("crossover") || primaryName.contains("cross over") -> return "Polia"
-            primaryName.contains("máquina") || primaryName.contains("maquina") || primaryName.contains("machine") || primaryName.contains("articulad") || primaryName.contains("anilha") || primaryName.contains("total health") || primaryName.contains("leg press") || primaryName.contains("cadeira") || primaryName.contains("mesa") || primaryName.contains("hack") || primaryName.contains("voador") || primaryName.contains("pec deck") -> return "Máquina"
+            primaryName.contains("máquina") || primaryName.contains("maquina") || primaryName.contains("machine") || primaryName.contains("articulad") || primaryName.contains("anilha") || primaryName.contains("total health") || primaryName.contains("ultrawod") || primaryName.contains("booty builder") || primaryName.contains("power assisted") || primaryName.contains("v-squat") || primaryName.contains("agachamento v") || primaryName.contains("leg press") || primaryName.contains("cadeira") || primaryName.contains("mesa") || primaryName.contains("hack") || primaryName.contains("voador") || primaryName.contains("pec deck") -> return "Máquina"
         }
 
         if (eqLower.contains("smith")) return "Smith"
         if (eqLower.contains("barra") || eqLower.contains("barbell")) return "Barra"
         if (eqLower.contains("halter") || eqLower.contains("dumbbell")) return "Halteres"
         if (eqLower.contains("polia") || eqLower.contains("cabo") || eqLower.contains("cable") || eqLower.contains("torre")) return "Polia"
-        if (eqLower.contains("máquina") || eqLower.contains("maquina") || eqLower.contains("machine") || eqLower.contains("placa") || eqLower.contains("leg press")) return "Máquina"
+        if (eqLower.contains("máquina") || eqLower.contains("maquina") || eqLower.contains("machine") || eqLower.contains("placa") || eqLower.contains("anilha") || eqLower.contains("articulad") || eqLower.contains("leg press")) return "Máquina"
         if (eqLower.contains("peso corporal") || eqLower.contains("bodyweight")) return "Peso Corporal"
 
         return when {
             fullLower.contains("smith") -> "Smith"
+            fullLower.contains("articulad") || fullLower.contains("anilha") || fullLower.contains("total health") ||
+                fullLower.contains("ultrawod") || fullLower.contains("booty builder") || fullLower.contains("power assisted") ||
+                fullLower.contains("v-squat") || fullLower.contains("agachamento v") -> "Máquina"
             (fullLower.contains("agachamento") && (fullLower.contains("sumô") || fullLower.contains("sumo") || fullLower.contains("goblet") || fullLower.contains("globet"))) ||
                 fullLower.contains("halter") || fullLower.contains("dumbbell") ||
                 fullLower.contains("crucifixo") || fullLower.contains("afundo") || fullLower.contains("passada") ||

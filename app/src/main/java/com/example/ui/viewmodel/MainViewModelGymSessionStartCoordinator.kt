@@ -755,6 +755,151 @@ internal fun MainViewModel.replaceExerciseInActiveWorkoutImpl(index: Int, newExe
     }
 }
 
+internal fun MainViewModel.selectExerciseAlternativeImpl(index: Int, selectedOptionName: String) {
+    val cleanSelection = selectedOptionName.trim()
+    if (cleanSelection.isEmpty()) return
+
+    val currentExs = activeExercises.value.toMutableList()
+    if (index !in currentExs.indices) return
+
+    val oldEx = currentExs[index]
+    if (oldEx.name.trim().equals(cleanSelection, ignoreCase = true)) return
+
+    val completedSets = oldEx.sets.filter { it.completed }
+    val uncompletedSets = oldEx.sets.filter { !it.completed }
+    if (completedSets.isNotEmpty() && uncompletedSets.isEmpty()) return
+
+    val allSlotOptions = WorkoutProtocolsRepository.getSelectableOptions(oldEx)
+    val remainingAlternatives = allSlotOptions.filterNot {
+        it.equals(cleanSelection, ignoreCase = true)
+    }
+    val newAlternatives = if (remainingAlternatives.isEmpty()) {
+        null
+    } else {
+        "ou " + remainingAlternatives.joinToString(", ")
+    }
+
+    val catalogMatch = WorkoutProtocolsRepository.resolveCatalogExercise(cleanSelection)
+    val newEquip = catalogMatch?.equipment?.takeIf { it.isNotBlank() }
+        ?: WeightCalculator.inferEquipment(cleanSelection, oldEx.equipment)
+    val newExerciseId = catalogMatch?.id
+        ?: "alt_${cleanSelection.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')}"
+    val isTempoOption = oldEx.executionType.equals("TEMPO", ignoreCase = true) ||
+        cleanSelection.contains("prancha", ignoreCase = true) ||
+        cleanSelection.contains("isomét", ignoreCase = true) ||
+        cleanSelection.contains("isomet", ignoreCase = true)
+    val newExecutionType = if (isTempoOption) "TEMPO" else "REPS"
+
+    val targetRepsForEx = uncompletedSets.firstOrNull { it.reps > 0 }?.reps
+        ?: oldEx.sets.firstOrNull { it.reps > 0 }?.reps
+        ?: oldEx.maxReps
+        ?: 10
+
+    val progressionDetails = ExerciseHistoryRepository.getSuggestedLoadDetailsForExercise(
+        history = history.value,
+        exerciseNameOrId = cleanSelection,
+        equipment = newEquip,
+        gymProfile = activeGymProfile.value,
+        progressionType = oldEx.progressionType,
+        targetReps = targetRepsForEx,
+        userProfile = userProfile.value
+    )
+
+    val gymConfig = _gymConfigs.value[cleanSelection]
+    val fallbackWeight = WeightCalculator.defaultStartingWeightForExercise(
+        cleanSelection,
+        newEquip,
+        userProfile.value
+    )
+    val historicalOrDefault = if (progressionDetails.suggestedWeightKg > 0f) {
+        progressionDetails.suggestedWeightKg
+    } else {
+        fallbackWeight
+    }
+    val targetWeight = when {
+        newExecutionType == "TEMPO" -> 0f
+        gymConfig?.defaultLoad != null -> gymConfig.defaultLoad
+        progressionDetails.suggestedWeightKg > 0f -> historicalOrDefault
+        else -> WeightCalculator.roundToAvailableWeight(historicalOrDefault, newEquip, activeGymProfile.value)
+    }
+
+    val updatedMap = exerciseProgressionSuggestions.value.toMutableMap()
+    updatedMap.remove(oldEx.name.trim().lowercase())
+    if (newExecutionType != "TEMPO" &&
+        gymConfig?.defaultLoad == null &&
+        progressionDetails.progressionApplied &&
+        progressionDetails.deltaKg > 0f
+    ) {
+        val newKey = cleanSelection.lowercase()
+        if (newKey.isNotEmpty()) {
+            updatedMap[newKey] = progressionDetails
+        }
+    }
+    exerciseProgressionSuggestions.value = updatedMap
+
+    val updatedNotes = WorkoutProtocolsRepository.buildExerciseNotes(
+        tip = oldEx.tip,
+        alternatives = newAlternatives
+    )
+
+    val newExBaseSets = uncompletedSets.mapIndexed { sIdx, s ->
+        s.copy(
+            id = "set_alt_${UUID.randomUUID()}_${sIdx + 1}",
+            index = sIdx + 1,
+            weight = targetWeight,
+            baseWeight = targetWeight,
+            reps = if (newExecutionType == "TEMPO") 0 else (if (s.reps > 0) s.reps else targetRepsForEx),
+            durationSeconds = if (newExecutionType == "TEMPO") (s.durationSeconds ?: oldEx.targetDurationSeconds ?: 45) else null,
+            completed = false,
+            rpe = ""
+        )
+    }
+
+    val savedRest = getSavedRestTimeForExerciseImpl(cleanSelection, oldEx.restTimeSeconds)
+
+    val newExercise = oldEx.copy(
+        id = if (completedSets.isNotEmpty()) "${oldEx.id}_alt_${UUID.randomUUID().toString().take(6)}" else oldEx.id,
+        exerciseId = newExerciseId,
+        name = cleanSelection,
+        equipment = newEquip,
+        exerciseType = catalogMatch?.exerciseType?.takeIf { it.isNotBlank() } ?: oldEx.exerciseType,
+        executionType = newExecutionType,
+        illustrationId = catalogMatch?.illustrationId,
+        alternatives = newAlternatives,
+        notes = updatedNotes,
+        restTimeSeconds = savedRest,
+        sets = newExBaseSets
+    )
+
+    if (completedSets.isNotEmpty()) {
+        val finalizedOld = oldEx.copy(
+            sets = completedSets.mapIndexed { idx, s -> s.copy(index = idx + 1) },
+            alternatives = null,
+            notes = oldEx.tip?.trim().orEmpty()
+        )
+        currentExs[index] = finalizedOld
+        currentExs.add(index + 1, newExercise)
+        activeExercises.value = currentExs
+        if (currentExerciseIndex.value == index) {
+            currentExerciseIndex.value = index + 1
+        }
+    } else {
+        currentExs[index] = newExercise
+        activeExercises.value = currentExs
+    }
+
+    activeWorkout.value?.let { currentWorkout ->
+        activeWorkout.value = currentWorkout.copy(
+            exercisesJson = JsonUtils.serializeWorkoutExercises(activeExercises.value)
+        )
+    }
+    persistActiveSessionToRoom()
+    saveActiveSession()
+    try {
+        AudioSynth.playTickSound()
+    } catch (_: Exception) {}
+}
+
 internal fun MainViewModel.swapExerciseOrderInActiveWorkoutImpl(fromIndex: Int, toIndex: Int) {
     val currentExs = activeExercises.value.toMutableList()
     if (fromIndex in currentExs.indices && toIndex in currentExs.indices && fromIndex != toIndex) {
@@ -829,9 +974,52 @@ internal fun MainViewModel.createAndReplaceCustomExerciseInActiveWorkoutImpl(
     }
 }
 
+internal fun MainViewModel.resumeActiveWorkoutFromListImpl(targetExerciseIndex: Int? = null): Boolean {
+    syncTimersFromPhysicalClockOnResumeImpl()
+    val resumed = MainViewModel.resumeActiveWorkoutFromListState(
+        flowState = workoutFlowState.value,
+        workoutDurationSeconds = workoutDurationSeconds.value,
+        isWorkoutClockRunning = WorkoutServiceState.isWorkoutClockRunning,
+        isRestTimerActive = isRestTimerActive.value,
+        restTimeRemaining = restTimeRemaining.value,
+        exercises = activeExercises.value,
+        isPreSessionActiveFlow = isPreSessionActive,
+        currentExerciseIndexFlow = currentExerciseIndex,
+        targetExerciseIndex = targetExerciseIndex
+    )
+    if (resumed) {
+        if (!WorkoutServiceState.isWorkoutClockRunning) {
+            WorkoutServiceState.startOrSyncWorkoutClock(workoutDurationSeconds.value)
+        }
+        if (tickerJob?.isActive != true) {
+            startTickerImpl()
+        }
+        val workout = activeWorkout.value
+        if (workout != null && !WorkoutForegroundService.isServiceRunning) {
+            try {
+                WorkoutForegroundService.isWorkoutActive = true
+                val serviceIntent = Intent(getApplication<Application>(), WorkoutForegroundService::class.java).apply {
+                    action = WorkoutForegroundService.ACTION_START_WORKOUT
+                    putExtra(WorkoutForegroundService.EXTRA_WORKOUT_NAME, workout.name)
+                    putExtra(WorkoutForegroundService.EXTRA_SOUND_OPTION, restSoundOption.value)
+                    putExtra(WorkoutForegroundService.EXTRA_SOUND_ENABLED, restSoundEnabled.value)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    getApplication<Application>().startForegroundService(serviceIntent)
+                } else {
+                    getApplication<Application>().startService(serviceIntent)
+                }
+            } catch (e: Exception) {
+                CrashLog.record(e, "MainViewModel.resumeActiveWorkoutFromList.startForegroundService")
+            }
+        }
+    }
+    return resumed
+}
+
 internal fun MainViewModel.confirmAndStartWorkoutImpl() {
     if (workoutFlowState.value == WorkoutFlowState.Running) {
-        isPreSessionActive.value = false
+        resumeActiveWorkoutFromListImpl()
         saveActiveSession()
         return
     }

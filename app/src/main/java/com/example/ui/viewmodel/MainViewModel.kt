@@ -826,10 +826,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     internal fun isSessionRecoveryConfirmed(): Boolean = isSessionRecoveryCompleted.get()
 
     fun isGymWorkoutActivelyRunning(): Boolean {
-        return activeScreen.value == AppScreen.PLAYER &&
-            activeWorkout.value != null &&
-            workoutFlowState.value == WorkoutFlowState.Running &&
-            !isPreSessionActive.value
+        return activeWorkout.value != null &&
+            workoutFlowState.value == WorkoutFlowState.Running
     }
 
     fun finalizeActiveWorkoutAndNavigateToCompleted() = finalizeActiveWorkoutAndNavigateToCompletedImpl()
@@ -839,6 +837,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startWorkoutSession(workout: Workout, forceStart: Boolean = false) = startWorkoutSessionImpl(workout, forceStart)
 
     fun replaceExerciseInActiveWorkout(index: Int, newExercise: Exercise) = replaceExerciseInActiveWorkoutImpl(index, newExercise)
+
+    fun selectExerciseAlternative(index: Int, selectedOptionName: String) =
+        selectExerciseAlternativeImpl(index, selectedOptionName)
 
     fun swapExerciseOrderInActiveWorkout(fromIndex: Int, toIndex: Int) = swapExerciseOrderInActiveWorkoutImpl(fromIndex, toIndex)
 
@@ -861,17 +862,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     fun resumeActiveWorkoutFromList(targetExerciseIndex: Int? = null): Boolean =
-        resumeActiveWorkoutFromListState(
-            flowState = workoutFlowState.value,
-            workoutDurationSeconds = workoutDurationSeconds.value,
-            isWorkoutClockRunning = WorkoutServiceState.isWorkoutClockRunning,
-            isRestTimerActive = isRestTimerActive.value,
-            restTimeRemaining = restTimeRemaining.value,
-            exercises = activeExercises.value,
-            isPreSessionActiveFlow = isPreSessionActive,
-            currentExerciseIndexFlow = currentExerciseIndex,
-            targetExerciseIndex = targetExerciseIndex
-        )
+        resumeActiveWorkoutFromListImpl(targetExerciseIndex)
 
     companion object {
         fun resumeActiveWorkoutFromListState(
@@ -957,18 +948,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pauseTempoTimer() {
-        isTempoTimerActive.value = false
+        WorkoutServiceState.pauseTempoClock()
         AudioSynth.playTickSound()
     }
 
     fun resumeTempoTimer() {
-        isTempoTimerActive.value = true
+        WorkoutServiceState.resumeTempoClock()
         AudioSynth.playTickSound()
     }
 
     fun resetTempoTimer() {
-        isTempoTimerActive.value = false
-        tempoTimeRemaining.value = tempoTimeTotal.value
+        WorkoutServiceState.resetTempoClock()
         AudioSynth.playTickSound()
     }
 
