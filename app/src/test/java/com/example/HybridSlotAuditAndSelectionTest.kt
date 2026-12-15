@@ -1,13 +1,16 @@
 package com.example
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.constants.TemplatesAndExercises
 import com.example.data.database.AppDatabase
+import com.example.data.model.Workout
 import com.example.data.model.WorkoutExercise
 import com.example.data.model.WorkoutHistoryEntry
 import com.example.data.model.WorkoutSet
@@ -19,6 +22,7 @@ import com.example.services.WorkoutServiceState
 import com.example.ui.viewmodel.AppScreen
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.WorkoutFlowState
+import com.example.utils.CrashLog
 import com.example.utils.JsonUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -410,5 +414,198 @@ class HybridSlotAuditAndSelectionTest {
             "Suggested weight must be well below 90kg composite load",
             suggestion.suggestedWeightKg < 90f
         )
+    }
+
+    @Test
+    fun selectExerciseAlternative_switchesCleanlyBetweenTempoAndReps() = runBlocking {
+        val vm = createMainViewModel()
+        awaitCondition { vm.isSessionRecoveryCompleted() }
+
+        val tempoSlot = WorkoutExercise(
+            id = "ex_tempo_to_reps",
+            exerciseId = "abdominais_3",
+            name = "Prancha Isométrica",
+            category = "Abdominais",
+            equipment = "Peso Corporal",
+            executionType = "TEMPO",
+            repRange = "30-45s",
+            targetDurationSeconds = 45,
+            alternatives = "ou Crunch na Máquina",
+            restTimeSeconds = 45,
+            sets = listOf(
+                WorkoutSet("s_t1", 1, reps = 0, weight = 0f, completed = false, targetRepRange = "30-45s", durationSeconds = 45),
+                WorkoutSet("s_t2", 2, reps = 0, weight = 0f, completed = false, targetRepRange = "30-45s", durationSeconds = 45)
+            )
+        )
+        val repsSlot = WorkoutExercise(
+            id = "ex_reps_to_tempo",
+            exerciseId = "abdominais_6",
+            name = "Crunch na Máquina",
+            category = "Abdominais",
+            equipment = "Máquina",
+            executionType = "REPS",
+            repRange = "10-15",
+            minReps = 10,
+            maxReps = 15,
+            targetDurationSeconds = null,
+            alternatives = "ou Prancha Isométrica, Prancha Lateral",
+            restTimeSeconds = 60,
+            sets = listOf(
+                WorkoutSet("s_r1", 1, reps = 12, weight = 30f, completed = false, targetRepRange = "10-15", durationSeconds = null),
+                WorkoutSet("s_r2", 2, reps = 12, weight = 30f, completed = false, targetRepRange = "10-15", durationSeconds = null)
+            )
+        )
+        val repsNoTargetDurationSlot = WorkoutExercise(
+            id = "ex_reps_to_tempo_fallback",
+            exerciseId = "abdominais_2",
+            name = "Elevação de Pernas Suspenso",
+            category = "Abdominais",
+            equipment = "Peso Corporal",
+            executionType = "REPS",
+            repRange = "10-15",
+            targetDurationSeconds = null,
+            alternatives = "ou Isometria Customizada",
+            restTimeSeconds = 60,
+            sets = listOf(
+                WorkoutSet("s_rf1", 1, reps = 12, weight = 0f, completed = false, durationSeconds = null)
+            )
+        )
+
+        val workout = Workout(
+            id = "w_tempo_reps_switch",
+            name = "Teste Alternância Tempo e Reps",
+            exercisesJson = JsonUtils.serializeWorkoutExercises(listOf(tempoSlot, repsSlot, repsNoTargetDurationSlot))
+        )
+
+        vm.startWorkoutSession(workout, forceStart = true)
+        awaitCondition { vm.isPreSessionActive.value && vm.activeExercises.value.size == 3 }
+        vm.confirmAndStartWorkout()
+        awaitCondition { vm.workoutFlowState.value == WorkoutFlowState.Running }
+
+        // 1) TEMPO -> REPS mid-exercise: Set 0 stays under Prancha Isométrica (TEMPO), remaining set switches to Crunch na Máquina (REPS)
+        vm.toggleSetCompletion(0, 0)
+        awaitCondition { vm.activeExercises.value[0].sets.first().completed }
+
+        vm.selectExerciseAlternative(0, "Crunch na Máquina")
+        awaitCondition {
+            vm.activeExercises.value.any { it.name == "Crunch na Máquina" && it.executionType == "REPS" }
+        }
+
+        val finalizedTempo = vm.activeExercises.value.first { it.name == "Prancha Isométrica" && it.id == "ex_tempo_to_reps" }
+        assertEquals("TEMPO", finalizedTempo.executionType)
+        assertEquals(1, finalizedTempo.sets.size)
+        assertTrue(finalizedTempo.sets.first().completed)
+        assertEquals(0, finalizedTempo.sets.first().reps)
+        assertEquals(45, finalizedTempo.sets.first().durationSeconds)
+
+        val switchedToReps = vm.activeExercises.value.first { it.name == "Crunch na Máquina" && it.id != "ex_reps_to_tempo" }
+        assertEquals("REPS", switchedToReps.executionType)
+        assertEquals("abdominais_6", switchedToReps.exerciseId)
+        assertEquals("Máquina", switchedToReps.equipment)
+        assertEquals(null, switchedToReps.targetDurationSeconds)
+        assertTrue("REPS sets must have reps > 0", switchedToReps.sets.all { it.reps > 0 })
+        assertTrue("REPS sets must clear durationSeconds", switchedToReps.sets.all { it.durationSeconds == null })
+        assertTrue("REPS machine exercise must load positive weight", switchedToReps.sets.first().weight > 0f)
+
+        // 2) REPS -> TEMPO (catalog match with averageExecutionTime = 60s)
+        val repsSlotIdx = vm.activeExercises.value.indexOfFirst { it.id == "ex_reps_to_tempo" }
+        assertTrue(repsSlotIdx >= 0)
+        vm.selectExerciseAlternative(repsSlotIdx, "Prancha Isométrica")
+        awaitCondition {
+            vm.activeExercises.value[repsSlotIdx].name == "Prancha Isométrica"
+        }
+        val switchedToTempo = vm.activeExercises.value[repsSlotIdx]
+        assertEquals("TEMPO", switchedToTempo.executionType)
+        assertEquals(60, switchedToTempo.targetDurationSeconds)
+        assertTrue(switchedToTempo.sets.all { it.reps == 0 && it.durationSeconds == 60 && it.weight == 0f })
+
+        // 3) REPS -> TEMPO (custom/no catalog duration -> fallback 45s)
+        val fallbackIdx = vm.activeExercises.value.indexOfFirst { it.id == "ex_reps_to_tempo_fallback" }
+        assertTrue(fallbackIdx >= 0)
+        vm.selectExerciseAlternative(fallbackIdx, "Isometria Customizada")
+        awaitCondition {
+            vm.activeExercises.value[fallbackIdx].name == "Isometria Customizada"
+        }
+        val switchedToTempoFallback = vm.activeExercises.value[fallbackIdx]
+        assertEquals("TEMPO", switchedToTempoFallback.executionType)
+        assertEquals(45, switchedToTempoFallback.targetDurationSeconds)
+        assertTrue(switchedToTempoFallback.sets.all { it.reps == 0 && it.durationSeconds == 45 && it.weight == 0f })
+    }
+
+    @Test
+    fun resumeActiveWorkoutFromList_rollsBackWorkoutActiveFlagWhenStartForegroundServiceThrows() = runBlocking {
+        CrashLog.getCrashLogFile(app).delete()
+        WorkoutForegroundService.isServiceRunning = false
+        WorkoutForegroundService.isWorkoutActive = false
+
+        var sawWorkoutActiveTrueOnThrow = false
+        val throwingApp = object : Application() {
+            init {
+                attachBaseContext(app)
+            }
+
+            override fun getApplicationContext(): Context = app
+
+            override fun startForegroundService(service: Intent?): ComponentName? {
+                sawWorkoutActiveTrueOnThrow = WorkoutForegroundService.isWorkoutActive
+                throw IllegalStateException("ForegroundServiceStartNotAllowedException simulado")
+            }
+
+            override fun startService(service: Intent?): ComponentName? {
+                sawWorkoutActiveTrueOnThrow = WorkoutForegroundService.isWorkoutActive
+                throw IllegalStateException("ServiceStartNotAllowedException simulado")
+            }
+        }
+
+        val store = ViewModelStore()
+        activeStores.add(store)
+        val vm = ViewModelProvider(
+            store,
+            ViewModelProvider.AndroidViewModelFactory(throwingApp)
+        )[MainViewModel::class.java]
+        awaitCondition { vm.isSessionRecoveryCompleted() }
+
+        val ex = WorkoutExercise(
+            id = "ex_rollback_1",
+            exerciseId = "peito_1",
+            name = "Supino Reto com Barra",
+            category = "Peito",
+            equipment = "Barra",
+            sets = listOf(WorkoutSet("s_rb_1", 1, reps = 10, weight = 60f, completed = false))
+        )
+        val workout = Workout(
+            id = "w_rollback_resume",
+            name = "Teste Rollback ForegroundService",
+            exercisesJson = JsonUtils.serializeWorkoutExercises(listOf(ex))
+        )
+
+        vm.startWorkoutSession(workout, forceStart = true)
+        awaitCondition { vm.isPreSessionActive.value && vm.activeExercises.value.isNotEmpty() }
+
+        vm.confirmAndStartWorkout()
+        awaitCondition { vm.workoutFlowState.value == WorkoutFlowState.Running }
+        assertFalse(
+            "confirmAndStartWorkout rollback should leave isWorkoutActive false on exception",
+            WorkoutForegroundService.isWorkoutActive
+        )
+
+        // Simulate user returning to exercise list and resuming session
+        sawWorkoutActiveTrueOnThrow = false
+        CrashLog.getCrashLogFile(app).delete()
+        vm.isPreSessionActive.value = true
+
+        val resumed = vm.resumeActiveWorkoutFromList(targetExerciseIndex = 0)
+        assertTrue("resumeActiveWorkoutFromList must still return true", resumed)
+        assertTrue(
+            "isWorkoutActive must have been set to true before startForegroundService threw",
+            sawWorkoutActiveTrueOnThrow
+        )
+        assertFalse(
+            "catch block must rollback WorkoutForegroundService.isWorkoutActive to previous false",
+            WorkoutForegroundService.isWorkoutActive
+        )
+        assertFalse("Session must leave pre-session list back to active player", vm.isPreSessionActive.value)
+        assertEquals(WorkoutFlowState.Running, vm.workoutFlowState.value)
+        assertTrue("CrashLog must still record the exception", CrashLog.getCrashLogFile(app).exists())
     }
 }

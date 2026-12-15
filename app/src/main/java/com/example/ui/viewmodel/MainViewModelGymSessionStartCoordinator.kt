@@ -70,9 +70,10 @@ internal fun MainViewModel.syncSoundPrefsWithServiceImpl() {
 }
 
 internal fun MainViewModel.sendServiceCommandImpl(intent: Intent) {
+    val canStartForeground = intent.action == WorkoutForegroundService.ACTION_START_WORKOUT ||
+        intent.action == WorkoutForegroundService.ACTION_START_REST
+    val previousWorkoutActive = WorkoutForegroundService.isWorkoutActive
     try {
-        val canStartForeground = intent.action == WorkoutForegroundService.ACTION_START_WORKOUT ||
-            intent.action == WorkoutForegroundService.ACTION_START_REST
         val isRunning = WorkoutForegroundService.isServiceRunning
         if (!canStartForeground && (!isRunning || !WorkoutForegroundService.isWorkoutActive)) {
             return
@@ -87,6 +88,9 @@ internal fun MainViewModel.sendServiceCommandImpl(intent: Intent) {
             getApplication<Application>().startService(intent)
         }
     } catch (e: Exception) {
+        if (canStartForeground) {
+            WorkoutForegroundService.isWorkoutActive = previousWorkoutActive
+        }
         CrashLog.record(e, "MainViewModel.sendServiceCommand")
         android.util.Log.e("MAX_PERFORMANCE_DEBUG", "Failed to send command to foreground service: ${intent.action}", e)
     }
@@ -784,7 +788,7 @@ internal fun MainViewModel.selectExerciseAlternativeImpl(index: Int, selectedOpt
         ?: WeightCalculator.inferEquipment(cleanSelection, oldEx.equipment)
     val newExerciseId = catalogMatch?.id
         ?: "alt_${cleanSelection.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')}"
-    val isTempoOption = oldEx.executionType.equals("TEMPO", ignoreCase = true) ||
+    val isTempoOption = catalogMatch?.movementPattern.equals("ISOMETRICO", ignoreCase = true) ||
         cleanSelection.contains("prancha", ignoreCase = true) ||
         cleanSelection.contains("isomét", ignoreCase = true) ||
         cleanSelection.contains("isomet", ignoreCase = true)
@@ -792,8 +796,11 @@ internal fun MainViewModel.selectExerciseAlternativeImpl(index: Int, selectedOpt
 
     val targetRepsForEx = uncompletedSets.firstOrNull { it.reps > 0 }?.reps
         ?: oldEx.sets.firstOrNull { it.reps > 0 }?.reps
-        ?: oldEx.maxReps
+        ?: oldEx.maxReps?.takeIf { it > 0 }
         ?: 10
+    val tempoFallbackDuration = oldEx.targetDurationSeconds?.takeIf { it > 0 }
+        ?: catalogMatch?.averageExecutionTime?.takeIf { it > 0 }
+        ?: 45
 
     val progressionDetails = ExerciseHistoryRepository.getSuggestedLoadDetailsForExercise(
         history = history.value,
@@ -842,14 +849,31 @@ internal fun MainViewModel.selectExerciseAlternativeImpl(index: Int, selectedOpt
         alternatives = newAlternatives
     )
 
+    val executionTypeChanged = !oldEx.executionType.equals(newExecutionType, ignoreCase = true)
     val newExBaseSets = uncompletedSets.mapIndexed { sIdx, s ->
+        val resolvedReps = if (newExecutionType == "TEMPO") {
+            0
+        } else {
+            if (s.reps > 0) s.reps else targetRepsForEx
+        }
+        val resolvedDuration = if (newExecutionType == "TEMPO") {
+            s.durationSeconds?.takeIf { it > 0 } ?: tempoFallbackDuration
+        } else {
+            null
+        }
+        val resolvedTargetRepRange = if (executionTypeChanged) {
+            if (newExecutionType == "TEMPO") "${tempoFallbackDuration}s" else "$targetRepsForEx"
+        } else {
+            s.targetRepRange
+        }
         s.copy(
             id = "set_alt_${UUID.randomUUID()}_${sIdx + 1}",
             index = sIdx + 1,
             weight = targetWeight,
             baseWeight = targetWeight,
-            reps = if (newExecutionType == "TEMPO") 0 else (if (s.reps > 0) s.reps else targetRepsForEx),
-            durationSeconds = if (newExecutionType == "TEMPO") (s.durationSeconds ?: oldEx.targetDurationSeconds ?: 45) else null,
+            reps = resolvedReps,
+            durationSeconds = resolvedDuration,
+            targetRepRange = resolvedTargetRepRange,
             completed = false,
             rpe = ""
         )
@@ -864,6 +888,14 @@ internal fun MainViewModel.selectExerciseAlternativeImpl(index: Int, selectedOpt
         equipment = newEquip,
         exerciseType = catalogMatch?.exerciseType?.takeIf { it.isNotBlank() } ?: oldEx.exerciseType,
         executionType = newExecutionType,
+        repRange = if (executionTypeChanged) {
+            if (newExecutionType == "TEMPO") "${tempoFallbackDuration}s" else "$targetRepsForEx"
+        } else {
+            oldEx.repRange
+        },
+        minReps = if (newExecutionType == "TEMPO") null else if (executionTypeChanged) targetRepsForEx else oldEx.minReps,
+        maxReps = if (newExecutionType == "TEMPO") null else if (executionTypeChanged) targetRepsForEx else oldEx.maxReps,
+        targetDurationSeconds = if (newExecutionType == "TEMPO") tempoFallbackDuration else null,
         illustrationId = catalogMatch?.illustrationId,
         alternatives = newAlternatives,
         notes = updatedNotes,
@@ -996,6 +1028,7 @@ internal fun MainViewModel.resumeActiveWorkoutFromListImpl(targetExerciseIndex: 
         }
         val workout = activeWorkout.value
         if (workout != null && !WorkoutForegroundService.isServiceRunning) {
+            val previousWorkoutActive = WorkoutForegroundService.isWorkoutActive
             try {
                 WorkoutForegroundService.isWorkoutActive = true
                 val serviceIntent = Intent(getApplication<Application>(), WorkoutForegroundService::class.java).apply {
@@ -1010,6 +1043,7 @@ internal fun MainViewModel.resumeActiveWorkoutFromListImpl(targetExerciseIndex: 
                     getApplication<Application>().startService(serviceIntent)
                 }
             } catch (e: Exception) {
+                WorkoutForegroundService.isWorkoutActive = previousWorkoutActive
                 CrashLog.record(e, "MainViewModel.resumeActiveWorkoutFromList.startForegroundService")
             }
         }
@@ -1101,6 +1135,7 @@ internal fun MainViewModel.executeConfirmAndStartWorkoutInternalImpl() {
                 }
             }
         }
+        val previousWorkoutActive = WorkoutForegroundService.isWorkoutActive
         try {
             WorkoutForegroundService.isWorkoutActive = true
             val serviceIntent = Intent(getApplication<Application>(), WorkoutForegroundService::class.java).apply {
@@ -1115,6 +1150,7 @@ internal fun MainViewModel.executeConfirmAndStartWorkoutInternalImpl() {
                 getApplication<Application>().startService(serviceIntent)
             }
         } catch (e: Exception) {
+            WorkoutForegroundService.isWorkoutActive = previousWorkoutActive
             CrashLog.record(e, "MainViewModel.confirmAndStartWorkout.startForegroundService")
             android.util.Log.e("MAX_PERFORMANCE_DEBUG", "Failed to start foreground service in confirmAndStartWorkout", e)
         }
