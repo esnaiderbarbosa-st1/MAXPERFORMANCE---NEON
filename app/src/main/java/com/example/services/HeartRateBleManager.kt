@@ -9,10 +9,12 @@ import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.ParcelUuid
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.example.services.integration.HealthConnectConnector
 import com.example.services.integration.WearableMetrics
 import com.example.services.integration.WorkoutHealthConnectSnapshot
@@ -24,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -172,8 +175,10 @@ class HeartRateBleManager private constructor(private val context: Context) {
         val BATTERY_LEVEL_CHAR_UUID: UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
 
         private val CHEST_STRAP_KEYWORDS = listOf(
-            "h500", "gehod", "xoss", "polar h", "polar oh", "polar verity",
-            "magene", "coospo", "wahoo", "tickr", "hrm", "cinta", "chest"
+            "h500", "gehod", "xoss", "polar h", "polar oh", "polar verity", "polar sense",
+            "magene", "coospo", "wahoo", "tickr", "hrm", "cinta", "chest",
+            "kalenji", "decathlon", "cycplus", "igpsport", "bryton",
+            "fitcent", "livlov", "moofit", "cardiosport", "heart rate"
         )
 
         private val SMARTWATCH_KEYWORDS = listOf(
@@ -215,6 +220,32 @@ class HeartRateBleManager private constructor(private val context: Context) {
         }
     }
 
+    fun requiredBlePermissions(): Array<String> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_CONNECT
+            )
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    fun hasRequiredBlePermissions(): Boolean {
+        return requiredBlePermissions().all { perm ->
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun isSystemLocationEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return true
+        return runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return@runCatching true
+            LocationManagerCompat.isLocationEnabled(lm)
+        }.getOrDefault(true)
+    }
+
     private fun hasBluetoothConnectPermission(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
             ContextCompat.checkSelfPermission(
@@ -224,11 +255,17 @@ class HeartRateBleManager private constructor(private val context: Context) {
     }
 
     private fun hasBluetoothScanPermission(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.BLUETOOTH_SCAN
             ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
     /**
@@ -256,12 +293,19 @@ class HeartRateBleManager private constructor(private val context: Context) {
             val allSystemDevices = (gattConnected + bonded).distinctBy { it.address }
             for (btDevice in allSystemDevices) {
                 val devName = runCatching { btDevice.name }.getOrNull()?.trim().orEmpty()
-                if (devName.isEmpty()) continue
-                val (isRelevant, category) = classifyDeviceName(devName)
-                if (isRelevant) {
+                val hasCachedHrUuid = runCatching {
+                    btDevice.uuids?.any { it.uuid == HEART_RATE_SERVICE_UUID } == true
+                }.getOrDefault(false)
+                if (devName.isEmpty() && !hasCachedHrUuid) continue
+                val displayName = devName.ifEmpty {
+                    "Sensor Cardiaco BLE (${btDevice.address.takeLast(5)})"
+                }
+                val (isRelevant, classifiedCategory) = classifyDeviceName(devName)
+                val category = if (isRelevant) classifiedCategory else WearableDeviceCategory.BLE_CHEST_STRAP
+                if (isRelevant || hasCachedHrUuid) {
                     val addr = btDevice.address ?: continue
                     foundMap[addr] = ScannedBleDevice(
-                        name = devName,
+                        name = displayName,
                         address = addr,
                         device = btDevice,
                         rssi = -48,
@@ -575,22 +619,47 @@ class HeartRateBleManager private constructor(private val context: Context) {
         refreshBondedAndSystemConnectedDevices()
 
         if (!hasBluetoothScanPermission()) {
-            Log.w(TAG, "Permissão BLUETOOTH_SCAN ausente; abortando scan BLE de forma limpa.")
+            Log.w(TAG, "Permissao de scan BLE ausente; abortando scan BLE de forma limpa.")
             _isScanning.value = false
             if (_connectionState.value == HrConnectionState.SCANNING) {
                 _connectionState.value = HrConnectionState.DISCONNECTED
             }
-            _gattStatusMessage.value = "Permissão de busca Bluetooth (BLUETOOTH_SCAN) necessária."
+            _gattStatusMessage.value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                "Permissao de busca Bluetooth (BLUETOOTH_SCAN) necessaria."
+            } else {
+                "Permissao de Localizacao (GPS) necessaria para buscar sensores BLE neste Android."
+            }
+            return
+        }
+
+        if (!isSystemLocationEnabled()) {
+            Log.w(TAG, "Localizacao do sistema desligada em Android <= 11; scanner BLE exige GPS ligado.")
+            _isScanning.value = false
+            if (_connectionState.value == HrConnectionState.SCANNING) {
+                _connectionState.value = HrConnectionState.DISCONNECTED
+            }
+            _gattStatusMessage.value =
+                "Ative a Localizacao (GPS) do aparelho para detectar cintas BLE neste Android."
             return
         }
 
         val adapter = bluetoothAdapter
         if (adapter == null || !adapter.isEnabled) {
             _isScanning.value = false
+            if (_connectionState.value == HrConnectionState.SCANNING) {
+                _connectionState.value = HrConnectionState.DISCONNECTED
+            }
+            _gattStatusMessage.value =
+                "Bluetooth desligado no aparelho. Ative o Bluetooth para buscar cintas BLE."
             return
         }
         val scanner = runCatching { adapter.bluetoothLeScanner }.getOrNull() ?: run {
             _isScanning.value = false
+            if (_connectionState.value == HrConnectionState.SCANNING) {
+                _connectionState.value = HrConnectionState.DISCONNECTED
+            }
+            _gattStatusMessage.value =
+                "Scanner BLE indisponivel neste aparelho. Verifique se o Bluetooth esta ligado."
             return
         }
         if (_isScanning.value) return
@@ -598,6 +667,10 @@ class HeartRateBleManager private constructor(private val context: Context) {
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
+
+        if (_connectionState.value != HrConnectionState.CONNECTED) {
+            _gattStatusMessage.value = "Buscando cintas BLE (0x180D) e sensores proximos..."
+        }
 
         // Usa scan sem filtro restritivo de UUID no pacote primário para enxergar tanto Cintas BLE (0x180D)
         // quanto Smartwatches (Redmi Watch 5, Xiaomi, Amazfit, Garmin, Polar), filtrando por UUID ou nome no callback.
@@ -608,7 +681,7 @@ class HeartRateBleManager private constructor(private val context: Context) {
                 _connectionState.value = HrConnectionState.SCANNING
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Aviso ao iniciar BLE scan completo, tentando com filtro padrão: ${e.message}")
+            Log.w(TAG, "Aviso ao iniciar BLE scan completo, tentando com filtro padrao: ${e.message}")
             try {
                 val filter = ScanFilter.Builder()
                     .setServiceUuid(ParcelUuid(HEART_RATE_SERVICE_UUID))
@@ -619,8 +692,12 @@ class HeartRateBleManager private constructor(private val context: Context) {
                     _connectionState.value = HrConnectionState.SCANNING
                 }
             } catch (e2: Exception) {
-                Log.w(TAG, "Não foi possível iniciar o scanner BLE: ${e2.message}")
+                Log.w(TAG, "Nao foi possivel iniciar o scanner BLE: ${e2.message}")
                 _isScanning.value = false
+                if (_connectionState.value == HrConnectionState.SCANNING) {
+                    _connectionState.value = HrConnectionState.DISCONNECTED
+                }
+                _gattStatusMessage.value = "Falha ao iniciar busca BLE (${e2.message ?: "erro desconhecido"})."
                 return
             }
         }
@@ -640,6 +717,13 @@ class HeartRateBleManager private constructor(private val context: Context) {
         if (_connectionState.value == HrConnectionState.SCANNING) {
             _connectionState.value = HrConnectionState.DISCONNECTED
         }
+        if (_gattStatusMessage.value?.startsWith("Buscando cintas BLE") == true) {
+            _gattStatusMessage.value = if (_scannedDevices.value.isEmpty()) {
+                "Busca encerrada sem novos sensores BLE detectados. Verifique se a cinta esta vestida/ativa."
+            } else {
+                null
+            }
+        }
         if (!hasBluetoothScanPermission()) return
         try {
             bluetoothAdapter?.takeIf { it.isEnabled }?.bluetoothLeScanner?.stopScan(scanCallback)
@@ -648,38 +732,96 @@ class HeartRateBleManager private constructor(private val context: Context) {
         }
     }
 
-    private val scanCallback = object : ScanCallback() {
-        override fun onScanResult(callbackType: Int, result: ScanResult?) {
-            val device = result?.device ?: return
-            val deviceName = runCatching { device.name }.getOrNull()
-                ?: result.scanRecord?.deviceName
-                ?: return
-            val hasHrUuid = result.scanRecord?.serviceUuids?.any {
-                it.uuid == HEART_RATE_SERVICE_UUID
-            } == true
-            val (isRelevantName, categoryByName) = classifyDeviceName(deviceName)
-            if (!hasHrUuid && !isRelevantName) return
+    private fun handleScanResult(result: ScanResult?) {
+        val device = result?.device ?: return
+        val address = device.address ?: return
+        val hasHrUuid = result.scanRecord?.serviceUuids?.any {
+            it.uuid == HEART_RATE_SERVICE_UUID
+        } == true
+        val rawName = runCatching {
+            if (hasBluetoothConnectPermission()) device.name else null
+        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: result.scanRecord?.deviceName?.trim()?.takeIf { it.isNotEmpty() }
 
-            val category = if (categoryByName == WearableDeviceCategory.SMARTWATCH_BRIDGE && !hasHrUuid) {
-                WearableDeviceCategory.SMARTWATCH_BRIDGE
-            } else if (CHEST_STRAP_KEYWORDS.any { deviceName.lowercase().contains(it) }) {
-                WearableDeviceCategory.BLE_CHEST_STRAP
-            } else if (SMARTWATCH_KEYWORDS.any { deviceName.lowercase().contains(it) }) {
-                WearableDeviceCategory.SMARTWATCH_BRIDGE
-            } else {
-                WearableDeviceCategory.BLE_CHEST_STRAP
-            }
+        if (rawName == null && !hasHrUuid) return
 
-            val currentList = _scannedDevices.value
-            if (currentList.none { it.address == device.address }) {
-                _scannedDevices.value = currentList + ScannedBleDevice(
-                    name = deviceName,
-                    address = device.address,
+        val (isRelevantName, categoryByName) = classifyDeviceName(rawName)
+        if (!hasHrUuid && !isRelevantName) return
+
+        val displayName = rawName ?: "Sensor Cardiaco BLE (${address.takeLast(5)})"
+        val lowerName = displayName.lowercase()
+        val category = when {
+            categoryByName == WearableDeviceCategory.SMARTWATCH_BRIDGE && !hasHrUuid ->
+                WearableDeviceCategory.SMARTWATCH_BRIDGE
+            CHEST_STRAP_KEYWORDS.any { lowerName.contains(it) } ->
+                WearableDeviceCategory.BLE_CHEST_STRAP
+            SMARTWATCH_KEYWORDS.any { lowerName.contains(it) } && !hasHrUuid ->
+                WearableDeviceCategory.SMARTWATCH_BRIDGE
+            else ->
+                WearableDeviceCategory.BLE_CHEST_STRAP
+        }
+
+        val isBonded = runCatching {
+            hasBluetoothConnectPermission() && device.bondState == BluetoothDevice.BOND_BONDED
+        }.getOrDefault(false)
+
+        _scannedDevices.update { currentList ->
+            val existingIdx = currentList.indexOfFirst { it.address.equals(address, ignoreCase = true) }
+            if (existingIdx < 0) {
+                currentList + ScannedBleDevice(
+                    name = displayName,
+                    address = address,
                     device = device,
                     rssi = result.rssi,
-                    isBondedOrSystemConnected = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false),
+                    isBondedOrSystemConnected = isBonded,
                     category = category
                 )
+            } else {
+                val existing = currentList[existingIdx]
+                val shouldUpgradeName = rawName != null &&
+                    existing.name.startsWith("Sensor Cardiaco BLE")
+                val updatedItem = existing.copy(
+                    name = if (shouldUpgradeName) displayName else existing.name,
+                    device = existing.device ?: device,
+                    rssi = result.rssi,
+                    isBondedOrSystemConnected = existing.isBondedOrSystemConnected || isBonded,
+                    category = if (shouldUpgradeName) category else existing.category
+                )
+                currentList.toMutableList().apply { set(existingIdx, updatedItem) }
+            }
+        }
+    }
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult?) {
+            handleScanResult(result)
+        }
+
+        override fun onBatchScanResults(results: MutableList<ScanResult>?) {
+            results?.forEach { handleScanResult(it) }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            Log.w(TAG, "ScanCallback.onScanFailed(errorCode=$errorCode)")
+            _isScanning.value = false
+            scanJob?.cancel()
+            scanJob = null
+            if (_connectionState.value == HrConnectionState.SCANNING) {
+                _connectionState.value = HrConnectionState.DISCONNECTED
+            }
+            _gattStatusMessage.value = when (errorCode) {
+                SCAN_FAILED_ALREADY_STARTED ->
+                    "Busca BLE ja estava em andamento. Aguarde um instante e tente novamente."
+                SCAN_FAILED_APPLICATION_REGISTRATION_FAILED ->
+                    "Falha ao registrar scanner BLE no sistema (codigo $errorCode). Desative e reative o Bluetooth."
+                SCAN_FAILED_FEATURE_UNSUPPORTED ->
+                    "Recurso de busca BLE nao suportado neste adaptador (codigo $errorCode)."
+                SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES ->
+                    "Sem recursos de hardware Bluetooth disponiveis no momento (codigo $errorCode)."
+                6 -> // ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY (API 33+) / throttle Android 7+
+                    "Muitas buscas BLE seguidas. Aguarde 10 a 30 segundos antes de buscar novamente."
+                else ->
+                    "Falha na busca BLE (codigo $errorCode). Verifique Bluetooth e Localizacao."
             }
         }
     }

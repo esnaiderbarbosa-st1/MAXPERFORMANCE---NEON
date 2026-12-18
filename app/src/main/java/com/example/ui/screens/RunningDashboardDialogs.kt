@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +51,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -749,6 +754,36 @@ internal fun RunningBleHeartRatePairingSheet(
     discoveredDevices: List<ScannedBleDevice>,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val gattStatusMessage by bleManager.gattStatusMessage.collectAsState()
+
+    val blePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val allGranted = perms.values.all { it }
+        if (allGranted) {
+            bleManager.startScan()
+        } else {
+            Toast.makeText(
+                context,
+                "Permissoes de Bluetooth/Localizacao necessarias para localizar a cinta BLE",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    fun triggerBleScanWithPermission() {
+        if (bleManager.hasRequiredBlePermissions()) {
+            bleManager.startScan()
+        } else {
+            blePermissionLauncher.launch(bleManager.requiredBlePermissions())
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        bleManager.refreshBondedAndSystemConnectedDevices()
+    }
+
     ModalBottomSheet(
         onDismissRequest = {
             onDismiss()
@@ -843,14 +878,34 @@ internal fun RunningBleHeartRatePairingSheet(
                     )
                 } else {
                     Button(
-                        onClick = { bleManager.startScan() },
+                        onClick = { triggerBleScanWithPermission() },
                         colors = ButtonDefaults.buttonColors(containerColor = RunColors.brand),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.BluetoothSearching, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("BUSCAR CINTA BLUETOOTH", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (!gattStatusMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = Color(0xFF111827),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, RunColors.brand.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = gattStatusMessage!!,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
                     }
                 }
 

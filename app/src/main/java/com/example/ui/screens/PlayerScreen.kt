@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -174,9 +175,18 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
 
     val blePermissionLauncherInWorkout = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
-        showHrPairingSheet = true
-        bleManager.startScan()
+    ) { perms ->
+        val allGranted = perms.values.all { it }
+        if (allGranted) {
+            showHrPairingSheet = true
+            bleManager.startScan()
+        } else {
+            Toast.makeText(
+                context,
+                "Permissoes de Bluetooth/Localizacao necessarias para parear a cinta BLE",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     fun requestBlePermissionsAndOpenSheetInWorkout() {

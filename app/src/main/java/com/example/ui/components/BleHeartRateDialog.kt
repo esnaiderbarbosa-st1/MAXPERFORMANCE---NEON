@@ -29,7 +29,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.health.connect.client.PermissionController
 import com.example.services.HeartRateBleManager
 import com.example.services.HrConnectionState
@@ -58,6 +61,31 @@ fun BleHeartRatePairingBottomSheet(
     val activeGattTargetAddress by bleManager.activeGattTargetAddress.collectAsState()
     val isUuid180dClosedOnWatch by bleManager.isUuid180dClosedOnWatch.collectAsState()
     val coroutineScope = rememberCoroutineScope()
+
+    val context = LocalContext.current
+
+    val bleScanPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val allGranted = perms.values.all { it }
+        if (allGranted) {
+            bleManager.startScan()
+        } else {
+            Toast.makeText(
+                context,
+                "Permissoes de Bluetooth/Localizacao necessarias para buscar cintas BLE",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    fun triggerBleScanWithPermission() {
+        if (bleManager.hasRequiredBlePermissions()) {
+            bleManager.startScan()
+        } else {
+            bleScanPermissionLauncher.launch(bleManager.requiredBlePermissions())
+        }
+    }
 
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract()
@@ -478,10 +506,12 @@ fun BleHeartRatePairingBottomSheet(
             }
 
             Button(
-                onClick = { bleManager.startScan() },
+                onClick = { triggerBleScanWithPermission() },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Default.BluetoothSearching, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
@@ -491,6 +521,26 @@ fun BleHeartRatePairingBottomSheet(
                     color = Color.White,
                     fontSize = 12.sp
                 )
+            }
+
+            if (hrConnectionState != HrConnectionState.CONNECTED &&
+                hrConnectionState != HrConnectionState.CONNECTING &&
+                !gattStatusMessage.isNullOrBlank()
+            ) {
+                Surface(
+                    color = Color(0xFF1E293B),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = gattStatusMessage!!,
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
 
             if (discoveredDevices.isNotEmpty()) {

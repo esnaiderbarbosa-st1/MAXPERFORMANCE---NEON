@@ -3,7 +3,9 @@
 package com.example.ui.screens
 
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -2812,6 +2814,31 @@ fun FullscreenHeartRateModal(
     val hcCoroutineScope = rememberCoroutineScope()
     var hcStatusNotice by remember { mutableStateOf<String?>(null) }
 
+    val bleScanPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val allGranted = perms.values.all { it }
+        if (allGranted) {
+            bleManager.startScan()
+        } else {
+            Toast.makeText(
+                context,
+                "Permissoes de Bluetooth/Localizacao necessarias para localizar a cinta BLE",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val triggerBleScanWithPermission: () -> Unit = {
+        if (onRequestBleScan != null) {
+            onRequestBleScan()
+        } else if (bleManager.hasRequiredBlePermissions()) {
+            bleManager.startScan()
+        } else {
+            bleScanPermissionLauncher.launch(bleManager.requiredBlePermissions())
+        }
+    }
+
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract()
     ) {
@@ -3920,6 +3947,26 @@ fun FullscreenHeartRateModal(
                                 }
                             }
 
+                            if (!isSmartwatchBridgeActive &&
+                                bleState != com.example.services.HrConnectionState.CONNECTED &&
+                                bleState != com.example.services.HrConnectionState.CONNECTING &&
+                                !gattStatusMessage.isNullOrBlank()
+                            ) {
+                                Surface(
+                                    color = Color(0xFF0D0F14),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF00B0FF).copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = gattStatusMessage!!,
+                                        color = Color(0xFFE2E8F0),
+                                        fontSize = 10.5.sp,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -3932,7 +3979,7 @@ fun FullscreenHeartRateModal(
                                         },
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(44.dp),
+                                            .heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = 10.dp),
                                         border = BorderStroke(1.dp, Color(0xFFFF5252).copy(alpha = 0.6f))
@@ -3950,15 +3997,11 @@ fun FullscreenHeartRateModal(
                                     Button(
                                         onClick = {
                                             AudioSynth.playTickSound()
-                                            if (onRequestBleScan != null) {
-                                                onRequestBleScan()
-                                            } else {
-                                                bleManager.startScan()
-                                            }
+                                            triggerBleScanWithPermission()
                                         },
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(44.dp),
+                                            .heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(12.dp),
                                         contentPadding = PaddingValues(horizontal = 8.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00B0FF))

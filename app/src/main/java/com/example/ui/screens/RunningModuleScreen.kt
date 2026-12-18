@@ -290,6 +290,31 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
     val connectedDeviceName by bleManager.connectedDeviceName.collectAsState()
     var showHrPairingSheet by remember { mutableStateOf(false) }
 
+    val blePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val allGranted = perms.values.all { it }
+        if (allGranted) {
+            showHrPairingSheet = true
+            bleManager.startScan()
+        } else {
+            Toast.makeText(
+                context,
+                "Permissoes de Bluetooth/Localizacao necessarias para localizar a cinta BLE",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    fun requestBlePermissionsAndOpenSheet() {
+        if (bleManager.hasRequiredBlePermissions()) {
+            showHrPairingSheet = true
+            bleManager.startScan()
+        } else {
+            blePermissionLauncher.launch(bleManager.requiredBlePermissions())
+        }
+    }
+
     // Active session state — Padrão obrigatório: Ar Livre (isIndoor = false / OUTDOOR) e GPS Habilitado (isGpsEnabled = true)
     var isHUDActive by rememberSaveable { mutableStateOf(false) }
     var activePlan by rememberSaveable { mutableStateOf<RunningWorkoutPlan?>(null) }
@@ -874,7 +899,7 @@ fun RunningModuleScreen(viewModel: MainViewModel) {
                             coachVoiceEnabled = coachVoiceEnabled,
                             onSelectAppMode = { viewModel.setAppMode(it) },
                             onOpenGpsStatusDialog = { showGpsStatusDialog = true },
-                            onOpenHrPairingSheet = { showHrPairingSheet = true },
+                            onOpenHrPairingSheet = { requestBlePermissionsAndOpenSheet() },
                             onOpenReminderConfigDialog = { showReminderConfigDialog = true },
                             onOpenHybridCoachModal = { showHybridCoachModal = true }
                         )
