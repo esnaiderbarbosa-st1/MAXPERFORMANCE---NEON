@@ -82,6 +82,7 @@ import com.example.services.RunTrackState
 import com.example.services.RunTrackerStatus
 import com.example.services.RunningDailyReminderManager
 import com.example.services.ScannedBleDevice
+import com.example.services.WearableDeviceCategory
 import com.example.ui.components.ProvideRunFontScale
 import com.example.ui.components.RunFontScaleToggleButton
 import com.example.ui.theme.RunColors
@@ -891,7 +892,15 @@ internal fun RunningBleHeartRatePairingSheet(
                     }
                 }
 
-                if (!gattStatusMessage.isNullOrBlank()) {
+                val chestStrapDevices = remember(discoveredDevices) {
+                    discoveredDevices.filter { it.category == WearableDeviceCategory.BLE_CHEST_STRAP }
+                }
+                val visibleStatusMessage = gattStatusMessage?.takeIf { msg ->
+                    !msg.contains("Health Connect", ignoreCase = true) &&
+                        !msg.contains("Compartilhar FC", ignoreCase = true)
+                }
+
+                if (!visibleStatusMessage.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
                         color = Color(0xFF111827),
@@ -900,7 +909,7 @@ internal fun RunningBleHeartRatePairingSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = gattStatusMessage!!,
+                            text = visibleStatusMessage,
                             color = Color(0xFFE2E8F0),
                             fontSize = 11.5.sp,
                             textAlign = TextAlign.Center,
@@ -917,7 +926,7 @@ internal fun RunningBleHeartRatePairingSheet(
                         .heightIn(max = 300.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(discoveredDevices) { device ->
+                    items(chestStrapDevices, key = { it.address }) { device ->
                         Surface(
                             onClick = { bleManager.connect(device.address) },
                             color = RunColors.surface,
@@ -945,9 +954,9 @@ internal fun RunningBleHeartRatePairingSheet(
                     }
                 }
 
-                if (!isScanningBle && discoveredDevices.isEmpty()) {
+                if (!isScanningBle && chestStrapDevices.isEmpty()) {
                     Text(
-                        "Nenhum sensor encontrado.",
+                        "Nenhuma cinta BLE encontrada.",
                         color = RunColors.textSecondary,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(vertical = 16.dp)

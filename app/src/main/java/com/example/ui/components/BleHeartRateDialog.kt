@@ -516,7 +516,7 @@ fun BleHeartRatePairingBottomSheet(
                 Icon(Icons.Default.BluetoothSearching, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isScanningBle) "BUSCANDO CINTAS E SMARTWATCHES..." else "BUSCAR SENSORES BLE & PAREADOS",
+                    text = if (isScanningBle) "BUSCANDO CINTAS BLE..." else "BUSCAR CINTA BLE",
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     fontSize = 12.sp
@@ -543,20 +543,24 @@ fun BleHeartRatePairingBottomSheet(
                 }
             }
 
-            if (discoveredDevices.isNotEmpty()) {
+            val chestStrapDevices = remember(discoveredDevices) {
+                discoveredDevices.filter { it.category == WearableDeviceCategory.BLE_CHEST_STRAP }
+            }
+
+            if (chestStrapDevices.isNotEmpty()) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "DISPOSITIVOS DETECTADOS (${discoveredDevices.size})",
+                        text = "CINTAS E SENSORES BLE (${chestStrapDevices.size})",
                         color = Color(0xFF94A3B8),
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.align(Alignment.Start)
                     )
 
-                    discoveredDevices.forEach { device ->
+                    chestStrapDevices.forEach { device ->
                         val isWatch = device.category == WearableDeviceCategory.SMARTWATCH_BRIDGE
                         val isAlreadyLinkedWatch = isWatch && isSmartwatchBridgeActive && (
                             linkedSmartwatchName.equals(device.name, ignoreCase = true) ||

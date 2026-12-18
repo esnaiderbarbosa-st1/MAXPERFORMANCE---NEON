@@ -297,9 +297,11 @@ class HeartRateBleManager private constructor(private val context: Context) {
         if (!hasBluetoothConnectPermission()) return _scannedDevices.value
         val foundMap = LinkedHashMap<String, ScannedBleDevice>()
 
-        // Preserva dispositivos com MAC válido já descobertos na sessão atual
+        // Preserva apenas cintas/sensores BLE validos ja descobertos na sessao atual
         _scannedDevices.value.forEach { existing ->
-            if (BluetoothAdapter.checkBluetoothAddress(existing.address)) {
+            if (existing.category == WearableDeviceCategory.BLE_CHEST_STRAP &&
+                BluetoothAdapter.checkBluetoothAddress(existing.address)
+            ) {
                 foundMap[existing.address] = existing
             }
         }
@@ -321,8 +323,9 @@ class HeartRateBleManager private constructor(private val context: Context) {
                     "Sensor Cardiaco BLE (${btDevice.address.takeLast(5)})"
                 }
                 val (isRelevant, classifiedCategory) = classifyDeviceName(devName)
-                val category = if (isRelevant) classifiedCategory else WearableDeviceCategory.BLE_CHEST_STRAP
-                if (isRelevant || hasCachedHrUuid) {
+                val isSmartwatch = isRelevant && classifiedCategory == WearableDeviceCategory.SMARTWATCH_BRIDGE
+                val isChestStrap = isRelevant && classifiedCategory == WearableDeviceCategory.BLE_CHEST_STRAP
+                if (!isSmartwatch && (isChestStrap || hasCachedHrUuid)) {
                     val addr = btDevice.address ?: continue
                     foundMap[addr] = ScannedBleDevice(
                         name = displayName,
@@ -330,7 +333,7 @@ class HeartRateBleManager private constructor(private val context: Context) {
                         device = btDevice,
                         rssi = -48,
                         isBondedOrSystemConnected = true,
-                        category = category
+                        category = WearableDeviceCategory.BLE_CHEST_STRAP
                     )
                 }
             }
@@ -391,23 +394,6 @@ class HeartRateBleManager private constructor(private val context: Context) {
             .putString(KEY_LINKED_SMARTWATCH_ADDR, finalAddr)
             .putBoolean(KEY_SMARTWATCH_BRIDGE_ACTIVE, true)
         editor.apply()
-
-        // Garante que o smartwatch vinculado também conste na lista interna de dispositivos conhecidos
-        val current = _scannedDevices.value.toMutableList()
-        if (current.none { it.name.equals(resolvedName, ignoreCase = true) || it.address.equals(finalAddr, ignoreCase = true) }) {
-            current.add(
-                0,
-                ScannedBleDevice(
-                    name = resolvedName,
-                    address = finalAddr,
-                    device = resolvedHwDevice,
-                    rssi = -46,
-                    isBondedOrSystemConnected = true,
-                    category = WearableDeviceCategory.SMARTWATCH_BRIDGE
-                )
-            )
-            _scannedDevices.value = current
-        }
 
         syncSmartwatchHealthConnectMetrics()
         startSmartwatchBridgeLiveFeedIfNeeded()
@@ -723,20 +709,13 @@ class HeartRateBleManager private constructor(private val context: Context) {
         if (rawName == null && !hasHrUuid) return
 
         val (isRelevantName, categoryByName) = classifyDeviceName(rawName)
-        if (!hasHrUuid && !isRelevantName) return
+        val isChestStrapByName = isRelevantName && categoryByName == WearableDeviceCategory.BLE_CHEST_STRAP
+        val isSmartwatchByName = isRelevantName && categoryByName == WearableDeviceCategory.SMARTWATCH_BRIDGE
+        if (!hasHrUuid && !isChestStrapByName) return
+        if (isSmartwatchByName && !hasHrUuid) return
 
         val displayName = rawName ?: "Sensor Cardiaco BLE (${address.takeLast(5)})"
-        val lowerName = displayName.lowercase()
-        val category = when {
-            categoryByName == WearableDeviceCategory.SMARTWATCH_BRIDGE && !hasHrUuid ->
-                WearableDeviceCategory.SMARTWATCH_BRIDGE
-            CHEST_STRAP_KEYWORDS.any { lowerName.contains(it) } ->
-                WearableDeviceCategory.BLE_CHEST_STRAP
-            SMARTWATCH_KEYWORDS.any { lowerName.contains(it) } && !hasHrUuid ->
-                WearableDeviceCategory.SMARTWATCH_BRIDGE
-            else ->
-                WearableDeviceCategory.BLE_CHEST_STRAP
-        }
+        val category = WearableDeviceCategory.BLE_CHEST_STRAP
 
         val isBonded = runCatching {
             hasBluetoothConnectPermission() && device.bondState == BluetoothDevice.BOND_BONDED

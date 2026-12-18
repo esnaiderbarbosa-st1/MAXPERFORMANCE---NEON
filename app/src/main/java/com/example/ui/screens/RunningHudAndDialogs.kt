@@ -3795,8 +3795,9 @@ fun FullscreenHeartRateModal(
                                 discoveredDevices,
                                 connectedDeviceName
                             ) {
-                                discoveredDevices.filterNot { dev ->
-                                    !connectedDeviceName.isNullOrBlank() && dev.name.equals(connectedDeviceName, ignoreCase = true)
+                                discoveredDevices.filter { dev ->
+                                    dev.category == com.example.services.WearableDeviceCategory.BLE_CHEST_STRAP &&
+                                        (connectedDeviceName.isNullOrBlank() || !dev.name.equals(connectedDeviceName, ignoreCase = true))
                                 }
                             }
 
