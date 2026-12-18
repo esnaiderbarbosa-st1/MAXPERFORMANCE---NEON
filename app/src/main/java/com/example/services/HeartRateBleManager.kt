@@ -63,6 +63,8 @@ class HeartRateBleManager private constructor(private val context: Context) {
     }.getOrNull()
     private val bluetoothAdapter: BluetoothAdapter? = runCatching { bluetoothManager?.adapter }.getOrNull()
     private var bluetoothGatt: BluetoothGatt? = null
+    @Volatile
+    private var gattGeneration: Long = 0L
 
     private val prefs = context.getSharedPreferences("max_ble_wearable_prefs", Context.MODE_PRIVATE)
     private val healthConnectConnector = HealthConnectConnector(context.applicationContext)
@@ -89,13 +91,31 @@ class HeartRateBleManager private constructor(private val context: Context) {
     private val _connectedDeviceName = MutableStateFlow<String?>(null)
     val connectedDeviceName: StateFlow<String?> = _connectedDeviceName.asStateFlow()
 
+    private fun loadSavedChestStrapAddress(): String? {
+        val addr = prefs.getString(KEY_SAVED_BLE_DEVICE_ADDR, null)?.trim()?.takeIf {
+            BluetoothAdapter.checkBluetoothAddress(it)
+        } ?: return null
+        val savedName = prefs.getString(KEY_SAVED_BLE_DEVICE_NAME, null)
+        val linkedWatchAddr = prefs.getString(KEY_LINKED_SMARTWATCH_ADDR, null)?.trim()
+        val isWatchAddr = (!linkedWatchAddr.isNullOrBlank() && addr.equals(linkedWatchAddr, ignoreCase = true)) ||
+            (!savedName.isNullOrBlank() && classifyDeviceName(savedName).second == WearableDeviceCategory.SMARTWATCH_BRIDGE)
+        if (isWatchAddr) {
+            prefs.edit()
+                .remove(KEY_SAVED_BLE_DEVICE_ADDR)
+                .remove(KEY_SAVED_BLE_DEVICE_NAME)
+                .apply()
+            return null
+        }
+        return addr
+    }
+
     private val _activeGattTargetAddress = MutableStateFlow<String?>(
-        prefs.getString(KEY_SAVED_BLE_DEVICE_ADDR, null) ?: prefs.getString(KEY_LINKED_SMARTWATCH_ADDR, null)
+        loadSavedChestStrapAddress()
     )
     val activeGattTargetAddress: StateFlow<String?> = _activeGattTargetAddress.asStateFlow()
 
     private val _savedBleDeviceAddress = MutableStateFlow<String?>(
-        prefs.getString(KEY_SAVED_BLE_DEVICE_ADDR, null)
+        loadSavedChestStrapAddress()
     )
     val savedBleDeviceAddress: StateFlow<String?> = _savedBleDeviceAddress.asStateFlow()
 
@@ -312,34 +332,6 @@ class HeartRateBleManager private constructor(private val context: Context) {
                         isBondedOrSystemConnected = true,
                         category = category
                     )
-                    // Se o Redmi Watch 5 Lite / Haylou GS já está pareado/conectado no sistema Android:
-                    // atualiza o MAC address real vinculado e tenta assinar o canal GATT 0x180D via MAC direto
-                    if (category == WearableDeviceCategory.SMARTWATCH_BRIDGE) {
-                        if (!_isSmartwatchBridgeActive.value ||
-                            _linkedSmartwatchAddress.value == "MI-FITNESS-HC" ||
-                            _linkedSmartwatchAddress.value.isNullOrBlank()
-                        ) {
-                            linkSmartwatchBridge(
-                                devName,
-                                addr,
-                                btDevice,
-                                tryGattHr = !hasAttemptedAutoWatchGatt && !_isUuid180dClosedOnWatch.value
-                            )
-                        } else if (devName.equals(_linkedSmartwatchName.value, ignoreCase = true) ||
-                            addr.equals(_linkedSmartwatchAddress.value, ignoreCase = true)
-                        ) {
-                            startSmartwatchBridgeLiveFeedIfNeeded()
-                            if (!hasAttemptedAutoWatchGatt &&
-                                !_isUuid180dClosedOnWatch.value &&
-                                _connectionState.value == HrConnectionState.DISCONNECTED
-                            ) {
-                                hasAttemptedAutoWatchGatt = true
-                                runCatching {
-                                    connectDirectByMac(addr, devName, isSmartwatch = true)
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }.onFailure { e ->
@@ -398,11 +390,6 @@ class HeartRateBleManager private constructor(private val context: Context) {
             .putString(KEY_LINKED_SMARTWATCH_NAME, resolvedName)
             .putString(KEY_LINKED_SMARTWATCH_ADDR, finalAddr)
             .putBoolean(KEY_SMARTWATCH_BRIDGE_ACTIVE, true)
-        if (BluetoothAdapter.checkBluetoothAddress(finalAddr)) {
-            _savedBleDeviceAddress.value = finalAddr
-            editor.putString(KEY_SAVED_BLE_DEVICE_ADDR, finalAddr)
-            editor.putString(KEY_SAVED_BLE_DEVICE_NAME, resolvedName)
-        }
         editor.apply()
 
         // Garante que o smartwatch vinculado também conste na lista interna de dispositivos conhecidos
@@ -558,32 +545,22 @@ class HeartRateBleManager private constructor(private val context: Context) {
     fun autoConnectSavedOrBondedDeviceIfNeeded() {
         runCatching {
             if (!hasBluetoothConnectPermission()) return
-            val savedAddr = _savedBleDeviceAddress.value?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
-                ?: _linkedSmartwatchAddress.value?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
-            val savedName = prefs.getString(KEY_SAVED_BLE_DEVICE_NAME, null)
-                ?: _linkedSmartwatchName.value
-            if (savedAddr != null) {
-                val isWatch = classifyDeviceName(savedName).second == WearableDeviceCategory.SMARTWATCH_BRIDGE
-                if (isWatch && (_isUuid180dClosedOnWatch.value || hasAttemptedAutoWatchGatt)) {
-                    return
-                }
-                if (isWatch) hasAttemptedAutoWatchGatt = true
-                connectDirectByMac(savedAddr, savedName, isSmartwatch = isWatch)
+            val savedStrapAddr = loadSavedChestStrapAddress()
+            if (savedStrapAddr != null) {
+                val savedStrapName = prefs.getString(KEY_SAVED_BLE_DEVICE_NAME, null)
+                connectDirectByMac(savedStrapAddr, savedStrapName, isSmartwatch = false)
                 return
             }
             val list = refreshBondedAndSystemConnectedDevices()
-            val firstBonded = list.firstOrNull { dev ->
+            val firstBondedStrap = list.firstOrNull { dev ->
                 BluetoothAdapter.checkBluetoothAddress(dev.address) &&
-                    !(dev.category == WearableDeviceCategory.SMARTWATCH_BRIDGE &&
-                        (_isUuid180dClosedOnWatch.value || hasAttemptedAutoWatchGatt))
+                    dev.category == WearableDeviceCategory.BLE_CHEST_STRAP
             }
-            if (firstBonded != null) {
-                val isWatch = firstBonded.category == WearableDeviceCategory.SMARTWATCH_BRIDGE
-                if (isWatch) hasAttemptedAutoWatchGatt = true
+            if (firstBondedStrap != null) {
                 connectDirectByMac(
-                    macAddress = firstBonded.address,
-                    deviceName = firstBonded.name,
-                    isSmartwatch = isWatch
+                    macAddress = firstBondedStrap.address,
+                    deviceName = firstBondedStrap.name,
+                    isSmartwatch = false
                 )
             }
         }.onFailure { e ->
@@ -969,11 +946,6 @@ class HeartRateBleManager private constructor(private val context: Context) {
         isSmartwatchOptionalGatt: Boolean,
         useAutoConnectFallback: Boolean = false
     ) {
-        simulationJob?.cancel()
-        simulationJob = null
-        connectionTimeoutJob?.cancel()
-        closeCurrentGattSafely()
-
         if (!hasBluetoothConnectPermission()) {
             Log.w(TAG, "Permissão BLUETOOTH_CONNECT ausente ao abrir GATT.")
             _connectionState.value = HrConnectionState.DISCONNECTED
@@ -981,6 +953,12 @@ class HeartRateBleManager private constructor(private val context: Context) {
             _gattStatusMessage.value = "Permissão de conexão Bluetooth (BLUETOOTH_CONNECT) necessária."
             return
         }
+
+        val currentGeneration = ++gattGeneration
+        simulationJob?.cancel()
+        simulationJob = null
+        connectionTimeoutJob?.cancel()
+        closeCurrentGattSafely()
 
         isFallbackAutoConnectAttempt = useAutoConnectFallback
         isCurrentGattTargetSmartwatch = isSmartwatchOptionalGatt
@@ -995,15 +973,16 @@ class HeartRateBleManager private constructor(private val context: Context) {
         }
 
         try {
+            val callback = createGattCallback(currentGeneration)
             bluetoothGatt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 hwDevice.connectGatt(
                     context,
                     useAutoConnectFallback,
-                    gattCallback,
+                    callback,
                     BluetoothDevice.TRANSPORT_LE
                 )
             } else {
-                hwDevice.connectGatt(context, useAutoConnectFallback, gattCallback)
+                hwDevice.connectGatt(context, useAutoConnectFallback, callback)
             }
 
             connectionTimeoutJob = scope.launch {
@@ -1117,6 +1096,7 @@ class HeartRateBleManager private constructor(private val context: Context) {
     }
 
     fun disconnect() {
+        gattGeneration++
         connectionTimeoutJob?.cancel()
         connectionTimeoutJob = null
         simulationJob?.cancel()
@@ -1130,8 +1110,44 @@ class HeartRateBleManager private constructor(private val context: Context) {
         _connectedDeviceName.value = null
     }
 
-    private val gattCallback = object : BluetoothGattCallback() {
+    private fun isStaleGattCallback(gatt: BluetoothGatt?, expectedGeneration: Long): Boolean {
+        val activeGatt = bluetoothGatt
+        if (expectedGeneration != gattGeneration || (activeGatt != null && gatt !== activeGatt)) {
+            if (gatt != null && gatt !== activeGatt) {
+                try {
+                    gatt.close()
+                } catch (_: Throwable) {}
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun disconnectOnDescriptorOrServiceFailure(gatt: BluetoothGatt?, message: String) {
+        gattGeneration++
+        connectionTimeoutJob?.cancel()
+        connectionTimeoutJob = null
+        lastRealBleHrTimestamp = 0L
+        try {
+            gatt?.disconnect()
+        } catch (_: Throwable) {}
+        try {
+            gatt?.close()
+        } catch (_: Throwable) {}
+        if (bluetoothGatt === gatt) {
+            bluetoothGatt = null
+        } else {
+            closeCurrentGattSafely()
+        }
+        _connectionState.value = HrConnectionState.DISCONNECTED
+        _currentBpm.value = 0
+        _connectedDeviceName.value = null
+        _gattStatusMessage.value = message
+    }
+
+    private fun createGattCallback(expectedGeneration: Long): BluetoothGattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt?, status: Int, newState: Int) {
+            if (isStaleGattCallback(gatt, expectedGeneration)) return
             try {
                 if (newState == BluetoothProfile.STATE_CONNECTED && gatt != null) {
                     connectionTimeoutJob?.cancel()
@@ -1140,16 +1156,25 @@ class HeartRateBleManager private constructor(private val context: Context) {
                         ?: runCatching { gatt.device?.name }.getOrNull()
                         ?: "Sensor BLE"
                     _connectedDeviceName.value = devName
-                    _connectionState.value = HrConnectionState.CONNECTED
+                    _connectionState.value = HrConnectionState.CONNECTING
                     _gattStatusMessage.value = "Conectado GATT • Lendo serviço 0x180D..."
-                    try {
+                    val discoverStarted = try {
                         gatt.discoverServices()
                     } catch (e: SecurityException) {
                         Log.w(TAG, "SecurityException em discoverServices: ${e.message}")
+                        false
                     } catch (e: android.os.DeadObjectException) {
                         Log.w(TAG, "DeadObjectException em discoverServices: ${e.message}")
+                        false
                     } catch (e: Throwable) {
                         Log.w(TAG, "Erro em discoverServices: ${e.message}")
+                        false
+                    }
+                    if (!discoverStarted) {
+                        disconnectOnDescriptorOrServiceFailure(
+                            gatt,
+                            "Falha ao iniciar descoberta de servicos GATT em $devName."
+                        )
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     connectionTimeoutJob?.cancel()
@@ -1190,12 +1215,14 @@ class HeartRateBleManager private constructor(private val context: Context) {
                     if (!isFallbackAutoConnectAttempt && status != BluetoothGatt.GATT_SUCCESS && hwDev != null) {
                         scope.launch {
                             delay(300L)
-                            connectGattInternal(
-                                hwDevice = hwDev,
-                                deviceName = currentName,
-                                isSmartwatchOptionalGatt = false,
-                                useAutoConnectFallback = true
-                            )
+                            if (expectedGeneration == gattGeneration) {
+                                connectGattInternal(
+                                    hwDevice = hwDev,
+                                    deviceName = currentName,
+                                    isSmartwatchOptionalGatt = false,
+                                    useAutoConnectFallback = true
+                                )
+                            }
                         }
                         return
                     }
@@ -1214,6 +1241,7 @@ class HeartRateBleManager private constructor(private val context: Context) {
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt?, status: Int) {
+            if (isStaleGattCallback(gatt, expectedGeneration)) return
             try {
                 if (status == BluetoothGatt.GATT_SUCCESS && gatt != null) {
                     val service = runCatching { gatt.getService(HEART_RATE_SERVICE_UUID) }.getOrNull()
@@ -1236,40 +1264,53 @@ class HeartRateBleManager private constructor(private val context: Context) {
                         val descriptor = runCatching {
                             characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID)
                         }.getOrNull()
-                        if (descriptor != null) {
-                            // Fila GATT estrita (1 operação por vez): dispara APENAS writeDescriptor (0x2902) aqui.
-                            // Qualquer readCharacteristic subsequente (ex: bateria 0x2A19) ocorre somente em onDescriptorWrite.
-                            val writeInitiated = try {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    val code = gatt.writeDescriptor(
-                                        descriptor,
-                                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                                    )
-                                    code == BluetoothStatusCodes.SUCCESS
-                                } else {
-                                    @Suppress("DEPRECATION")
-                                    descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                                    @Suppress("DEPRECATION")
-                                    gatt.writeDescriptor(descriptor)
-                                }
-                            } catch (e: SecurityException) {
-                                Log.w(TAG, "SecurityException em writeDescriptor: ${e.message}")
-                                false
-                            } catch (e: android.os.DeadObjectException) {
-                                Log.w(TAG, "DeadObjectException em writeDescriptor: ${e.message}")
-                                false
-                            } catch (e: Throwable) {
-                                Log.w(TAG, "Erro em writeDescriptor: ${e.message}")
-                                false
+                        if (descriptor == null) {
+                            disconnectOnDescriptorOrServiceFailure(
+                                gatt,
+                                "Descritor 0x2902 ausente na caracteristica 0x2A37."
+                            )
+                            return
+                        }
+                        // Fila GATT estrita (1 operação por vez): dispara APENAS writeDescriptor (0x2902) aqui.
+                        // Qualquer readCharacteristic subsequente (ex: bateria 0x2A19) ocorre somente em onDescriptorWrite.
+                        val writeInitiated = try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val code = gatt.writeDescriptor(
+                                    descriptor,
+                                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                                )
+                                code == BluetoothStatusCodes.SUCCESS
+                            } else {
+                                @Suppress("DEPRECATION")
+                                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                                @Suppress("DEPRECATION")
+                                gatt.writeDescriptor(descriptor)
                             }
-                            if (!writeInitiated) {
-                                runCatching {
-                                    @Suppress("DEPRECATION")
-                                    descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                                    @Suppress("DEPRECATION")
-                                    gatt.writeDescriptor(descriptor)
-                                }
-                            }
+                        } catch (e: SecurityException) {
+                            Log.w(TAG, "SecurityException em writeDescriptor: ${e.message}")
+                            false
+                        } catch (e: android.os.DeadObjectException) {
+                            Log.w(TAG, "DeadObjectException em writeDescriptor: ${e.message}")
+                            false
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "Erro em writeDescriptor: ${e.message}")
+                            false
+                        }
+                        val finalWriteStarted = if (writeInitiated) {
+                            true
+                        } else {
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                                @Suppress("DEPRECATION")
+                                gatt.writeDescriptor(descriptor)
+                            }.getOrDefault(false)
+                        }
+                        if (!finalWriteStarted) {
+                            disconnectOnDescriptorOrServiceFailure(
+                                gatt,
+                                "Falha ao gravar descritor 0x2902 no sensor BLE."
+                            )
                         }
                     } else {
                         // Dispositivo sem serviço BLE 0x180D (ex: Redmi Watch 5 Lite / protocolos proprietários):
@@ -1278,22 +1319,18 @@ class HeartRateBleManager private constructor(private val context: Context) {
                             ?: runCatching { gatt.device?.name }.getOrNull()
                             ?: "Smartwatch"
                         Log.w(TAG, "$currentName conectado via GATT, porém serviço 0x180D não encontrado. Encerrando GATT.")
-                        hasAttemptedAutoWatchGatt = true
-                        _isUuid180dClosedOnWatch.value = true
-                        _gattStatusMessage.value = if (isCurrentGattTargetSmartwatch) {
-                            "$currentName mantido via Health Connect (modelo sem serviço BLE 0x180D)"
-                        } else {
-                            "Serviço cardíaco 0x180D não encontrado em $currentName."
+                        if (isCurrentGattTargetSmartwatch) {
+                            hasAttemptedAutoWatchGatt = true
+                            _isUuid180dClosedOnWatch.value = true
                         }
-                        try {
-                            gatt.disconnect()
-                        } catch (_: Throwable) {}
-                        try {
-                            gatt.close()
-                        } catch (_: Throwable) {}
-                        if (bluetoothGatt === gatt) bluetoothGatt = null
-                        _connectionState.value = HrConnectionState.DISCONNECTED
-                        _connectedDeviceName.value = null
+                        disconnectOnDescriptorOrServiceFailure(
+                            gatt,
+                            if (isCurrentGattTargetSmartwatch) {
+                                "$currentName mantido via Health Connect (modelo sem serviço BLE 0x180D)"
+                            } else {
+                                "Serviço cardíaco 0x180D não encontrado em $currentName."
+                            }
+                        )
                     }
                 } else {
                     if (isCurrentGattTargetSmartwatch) {
@@ -1302,14 +1339,15 @@ class HeartRateBleManager private constructor(private val context: Context) {
                             ?: "Smartwatch"
                         hasAttemptedAutoWatchGatt = true
                         _isUuid180dClosedOnWatch.value = true
-                        try { gatt?.disconnect() } catch (_: Throwable) {}
-                        try { gatt?.close() } catch (_: Throwable) {}
-                        if (bluetoothGatt === gatt) bluetoothGatt = null
-                        _connectionState.value = HrConnectionState.DISCONNECTED
-                        _connectedDeviceName.value = null
-                        _gattStatusMessage.value = "$currentName mantido via Health Connect (GATT indisponível)"
+                        disconnectOnDescriptorOrServiceFailure(
+                            gatt,
+                            "$currentName mantido via Health Connect (GATT indisponível)"
+                        )
                     } else {
-                        _gattStatusMessage.value = "Falha ao descobrir serviços GATT (status $status)"
+                        disconnectOnDescriptorOrServiceFailure(
+                            gatt,
+                            "Falha ao descobrir serviços GATT (status $status)"
+                        )
                     }
                 }
             } catch (e: Throwable) {
@@ -1322,10 +1360,14 @@ class HeartRateBleManager private constructor(private val context: Context) {
             descriptor: BluetoothGattDescriptor?,
             status: Int
         ) {
+            if (isStaleGattCallback(gatt, expectedGeneration)) return
             try {
+                val characteristic = descriptor?.characteristic
                 if (gatt != null && status == BluetoothGatt.GATT_SUCCESS) {
-                    val characteristic = descriptor?.characteristic
                     if (characteristic != null && characteristic.uuid == HEART_RATE_MEASUREMENT_CHAR_UUID) {
+                        connectionTimeoutJob?.cancel()
+                        connectionTimeoutJob = null
+                        _connectionState.value = HrConnectionState.CONNECTED
                         _gattStatusMessage.value = "Notificações 0x2902 ativas • Aguardando batimentos..."
                         // Próxima operação GATT somente após conclusão do writeDescriptor (1 operação por vez):
                         val batteryChar = runCatching {
@@ -1339,6 +1381,13 @@ class HeartRateBleManager private constructor(private val context: Context) {
                             runCatching { gatt.readCharacteristic(characteristic) }
                         }
                     }
+                } else if (characteristic == null || characteristic.uuid == HEART_RATE_MEASUREMENT_CHAR_UUID ||
+                    descriptor?.uuid == CLIENT_CHARACTERISTIC_CONFIG_UUID
+                ) {
+                    disconnectOnDescriptorOrServiceFailure(
+                        gatt,
+                        "Falha ao ativar notificacoes 0x2902 no sensor (status $status)."
+                    )
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Exceção capturada em onDescriptorWrite: ${e.message}")
