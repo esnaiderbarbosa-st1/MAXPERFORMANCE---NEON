@@ -22,6 +22,11 @@ data class LoadProgressionSuggestion(
 object ExerciseHistoryRepository {
     private const val TAG = "ExerciseHistoryRepo"
 
+    private val ALLOWED_SINGLE_MACHINE_SLASH_NAMES = setOf(
+        "V-Squat / Agachamento V (Total Health)",
+        "Terra Romeno na Máquina Articulada (Booty Builder Reverse Lunge / Plate-Loaded)"
+    )
+
     @Volatile
     private var cachedHistorySnapshot: List<WorkoutHistoryEntry>? = null
     @Volatile
@@ -152,16 +157,22 @@ object ExerciseHistoryRepository {
             if ((aIsDumbbell && !bIsDumbbell) || (bIsDumbbell && !aIsDumbbell)) return true
             if ((aIsDumbbell && bIsBarbellOrMachine) || (bIsDumbbell && aIsBarbellOrMachine)) return true
 
-            val aIsPlateLoaded = al.contains("anilha") || al.contains("total health") || al.contains("articulad")
-            val bIsPlateLoaded = bl.contains("anilha") || bl.contains("total health") || bl.contains("articulad")
+            val aIsPlateLoaded = al.contains("anilha") || al.contains("total health") || al.contains("articulad") ||
+                al.contains("booty builder") || al.contains("booty_builder") || al.contains("plate-loaded") || al.contains("plate loaded")
+            val bIsPlateLoaded = bl.contains("anilha") || bl.contains("total health") || bl.contains("articulad") ||
+                bl.contains("booty builder") || bl.contains("booty_builder") || bl.contains("plate-loaded") || bl.contains("plate loaded")
             val aIsCable = al.contains("polia") || al.contains("pulley") || al.contains("cabo")
             val bIsCable = bl.contains("polia") || bl.contains("pulley") || bl.contains("cabo")
-            return (aIsPlateLoaded && bIsCable) || (bIsPlateLoaded && aIsCable)
+            if ((aIsPlateLoaded && bIsCable) || (bIsPlateLoaded && aIsCable)) return true
+            val isRdlPair = (al.contains("terra romeno") || al.contains("terra_romeno") || al.contains("rdl") || al.contains("costas_16")) &&
+                (bl.contains("terra romeno") || bl.contains("terra_romeno") || bl.contains("rdl") || bl.contains("costas_16"))
+            return isRdlPair && (aIsPlateLoaded != bIsPlateLoaded)
         }
 
         val result = parsedHistory.mapNotNull { (entry, exercises) ->
             val matchEx = exercises.find { ex ->
-                if (!exerciseNameOrId.contains("/") && ex.name.contains(" / ")) return@find false
+                val isAllowedSingleSlash = ALLOWED_SINGLE_MACHINE_SLASH_NAMES.any { ex.name.trim().equals(it, ignoreCase = true) }
+                if (!exerciseNameOrId.contains("/") && ex.name.contains(" / ") && !isAllowedSingleSlash) return@find false
                 if (hasEquipmentTypeConflict(exerciseNameOrId, ex.name)) return@find false
                 val exIdMatch = ex.exerciseId.isNotBlank() && (
                     ex.exerciseId.equals(exerciseNameOrId, ignoreCase = true) ||
@@ -177,7 +188,10 @@ object ExerciseHistoryRepository {
             }
 
             if (matchEx != null && (matchEx.sets.any { s -> s.completed && s.weight > 0f } ||
-                    (WeightCalculator.isBodyweightExercise(null, matchEx.name, matchEx.equipment) && matchEx.sets.any { it.completed }))) {
+                    ((WeightCalculator.isBodyweightExercise(null, matchEx.name, matchEx.equipment) ||
+                        WeightCalculator.isZeroBasePlateLoadedMachine(matchEx.name) ||
+                        WeightCalculator.isZeroBasePlateLoadedMachine(matchEx.exerciseId)) &&
+                        matchEx.sets.any { it.completed && it.weight >= 0f }))) {
                 Pair(entry, matchEx)
             } else {
                 null
@@ -254,13 +268,15 @@ object ExerciseHistoryRepository {
             )
         }
 
+        val isZeroBasePlateLoaded = WeightCalculator.isZeroBasePlateLoadedMachine(exerciseNameOrId)
         val validSessions = getValidSessionsForExercise(history, exerciseNameOrId, maxSessions = 8)
 
         // Também consulta o GymHistoryRepository (relatórios detalhados de campo) para garantir a última carga real consolidada
         val matchedGymSession: Pair<Long, GymExerciseRecord>? = runCatching {
             val qLower = exerciseNameOrId.trim().lowercase()
             val qIsDumbbell = qLower.contains("halter") || qLower.contains("dumbbell") || isDumbbellEx
-            val qIsPlateLoaded = qLower.contains("anilha") || qLower.contains("total health") || qLower.contains("articulad")
+            val qIsPlateLoaded = qLower.contains("anilha") || qLower.contains("total health") || qLower.contains("articulad") ||
+                qLower.contains("booty builder") || qLower.contains("booty_builder") || qLower.contains("plate-loaded") || qLower.contains("plate loaded")
             val qIsCable = qLower.contains("polia") || qLower.contains("pulley") || qLower.contains("cabo")
             val searchNorm = qLower
                 .replace("com barra", "").replace("com halteres", "")
@@ -271,13 +287,18 @@ object ExerciseHistoryRepository {
                 .sortedByDescending { it.date }
                 .firstNotNullOfOrNull { gs ->
                     val matchedEx = gs.exercises.firstOrNull { ex ->
-                        if (!exerciseNameOrId.contains("/") && ex.name.contains(" / ")) return@firstOrNull false
+                        val isAllowedSingleSlash = ALLOWED_SINGLE_MACHINE_SLASH_NAMES.any { ex.name.trim().equals(it, ignoreCase = true) }
+                        if (!exerciseNameOrId.contains("/") && ex.name.contains(" / ") && !isAllowedSingleSlash) return@firstOrNull false
                         val exLower = ex.name.trim().lowercase()
                         val exIsDumbbell = exLower.contains("halter") || exLower.contains("dumbbell") || ex.equipment.contains("halter", ignoreCase = true)
                         if (qIsDumbbell != exIsDumbbell) return@firstOrNull false
-                        val exIsPlateLoaded = exLower.contains("anilha") || exLower.contains("total health") || exLower.contains("articulad")
+                        val exIsPlateLoaded = exLower.contains("anilha") || exLower.contains("total health") || exLower.contains("articulad") ||
+                            exLower.contains("booty builder") || exLower.contains("booty_builder") || exLower.contains("plate-loaded") || exLower.contains("plate loaded")
                         val exIsCable = exLower.contains("polia") || exLower.contains("pulley") || exLower.contains("cabo")
                         if ((qIsPlateLoaded && exIsCable) || (exIsPlateLoaded && qIsCable)) return@firstOrNull false
+                        val isRdlPair = (qLower.contains("terra romeno") || qLower.contains("terra_romeno") || qLower.contains("rdl")) &&
+                            (exLower.contains("terra romeno") || exLower.contains("terra_romeno") || exLower.contains("rdl"))
+                        if (isRdlPair && (qIsPlateLoaded != exIsPlateLoaded)) return@firstOrNull false
                         val exNorm = exLower
                             .replace("com barra", "").replace("com halteres", "")
                             .replace("na máquina", "").replace("na maquina", "")
@@ -286,7 +307,8 @@ object ExerciseHistoryRepository {
                             (searchNorm.length >= 4 && exNorm.length >= 4 &&
                                 (exNorm == searchNorm || exNorm.contains(searchNorm) || searchNorm.contains(exNorm)))
                     }
-                    if (matchedEx != null && matchedEx.sets.any { it.completed && it.weight > 0f }) {
+                    if (matchedEx != null && (matchedEx.sets.any { it.completed && it.weight > 0f } ||
+                            (WeightCalculator.isZeroBasePlateLoadedMachine(matchedEx.name) && matchedEx.sets.any { it.completed && it.weight >= 0f }))) {
                         Pair(gs.date, matchedEx)
                     } else {
                         null
@@ -362,7 +384,31 @@ object ExerciseHistoryRepository {
             }
         }
 
-        if (validSessions.isEmpty() && lastCompletedSetWeight <= 0f) {
+        if (validSessions.isEmpty() && matchedGymSession == null && lastCompletedSetWeight <= 0f) {
+            if (isZeroBasePlateLoaded) {
+                val rdlBarbellSession = getValidSessionsForExercise(history, "Terra Romeno com Barra (RDL)", maxSessions = 4).firstOrNull()
+                    ?: getValidSessionsForExercise(history, "costas_16", maxSessions = 4).firstOrNull()
+                val rdlBarbellWeight = rdlBarbellSession?.second?.sets
+                    ?.lastOrNull { it.completed && it.weight > 0f }?.weight
+                    ?: 0f
+                if (rdlBarbellWeight > 0f) {
+                    val savedTare = WeightCalculator.getSavedTareWeightKg(null, exerciseNameOrId)
+                    val plateEquivalentKg = (rdlBarbellWeight - 20f).coerceAtLeast(0f) + savedTare
+                    val roundedLinked = if (plateEquivalentKg <= 0f) {
+                        0f
+                    } else {
+                        WeightCalculator.roundToAvailableWeight(plateEquivalentKg, effectiveEquipment, gymProfile)
+                    }
+                    return LoadProgressionSuggestion(
+                        suggestedWeightKg = roundedLinked,
+                        previousWeightKg = roundedLinked,
+                        deltaKg = 0f,
+                        progressionApplied = false,
+                        strategyId = "linked_variation_rdl",
+                        reason = "Carga estimada pela variação Terra Romeno (RDL: ${WeightCalculator.formatStepNumber(rdlBarbellWeight)} kg)"
+                    )
+                }
+            }
             Log.d(TAG, "No history found for '$exerciseNameOrId'. Using biometric starting weight: $defaultWeight kg ($effectiveEquipment)")
             val safeDefault = if (isDumbbellEx && defaultWeight > WeightCalculator.MAX_INITIAL_SINGLE_DUMBBELL_KG) {
                 WeightCalculator.estimateSingleDumbbellFromBilateralLoad(defaultWeight)
@@ -419,10 +465,12 @@ object ExerciseHistoryRepository {
         }
 
         // Apply Data Priority: Priority 1 -> Priority 2 -> Priority 3 -> Priority 4
+        val hasDirectZeroBaseSession = isZeroBasePlateLoaded && (validSessions.isNotEmpty() || matchedGymSession != null)
         val (baseWeight, isFromHistory, levelText) = when {
             lastCompletedSetWeight > 0f -> Triple(lastCompletedSetWeight, true, "P1_LastSet")
             bestRecentSetWeight > 0f -> Triple(bestRecentSetWeight, true, "P2_BestRecent")
             averageRecentWeight > 0f -> Triple(averageRecentWeight, true, "P3_Average")
+            hasDirectZeroBaseSession -> Triple(0f, true, "P1_LastSet")
             else -> Triple(defaultWeight, false, "P4_Default")
         }
 
@@ -475,16 +523,20 @@ object ExerciseHistoryRepository {
         val latestSessionMeetsCriteria = if (levelText == "P1_LastSet") {
             if (useGymAsMostRecent) {
                 val gymSets = matchedGymSession?.second?.sets.orEmpty()
-                gymSets.isNotEmpty() && gymSets.all { it.completed && it.weight > 0f && it.reps >= safeTargetReps }
+                gymSets.isNotEmpty() && gymSets.all {
+                    it.completed && (it.weight > 0f || (isZeroBasePlateLoaded && it.weight >= 0f)) && it.reps >= safeTargetReps
+                }
             } else {
                 val roomSets = mostRecentExercise?.sets.orEmpty()
-                roomSets.isNotEmpty() && roomSets.all { it.completed && it.weight > 0f && it.reps >= safeTargetReps }
+                roomSets.isNotEmpty() && roomSets.all {
+                    it.completed && (it.weight > 0f || (isZeroBasePlateLoaded && it.weight >= 0f)) && it.reps >= safeTargetReps
+                }
             }
         } else {
             false
         }
 
-        if (resolvedStrategy != null && latestSessionMeetsCriteria && normalizedBase > 0f) {
+        if (resolvedStrategy != null && latestSessionMeetsCriteria && (normalizedBase > 0f || isZeroBasePlateLoaded)) {
             val detailedCategory = WeightCalculator.inferDetailedEquipmentCategory(exerciseNameOrId, effectiveEquipment)
             val ceilingEquipmentHint = if (isDumbbellEx) "Halteres" else "$effectiveEquipment $detailedCategory"
             val maxCeilingKg = TrainingKnowledgeBase.ProgressionStrategies.maxConservativeIncrementKg(ceilingEquipmentHint)

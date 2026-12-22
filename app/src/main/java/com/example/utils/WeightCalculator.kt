@@ -53,16 +53,115 @@ object WeightCalculator {
     private val stepLbsCache = ConcurrentHashMap<String, Float>()
     private val tareWeightKgCache = ConcurrentHashMap<String, Float>()
     private val tareOnlyModeCache = ConcurrentHashMap<String, Boolean>()
+    private val plateLoadedTotalModeCache = ConcurrentHashMap<String, Boolean>()
 
     private val _equipmentConfigVersion = MutableStateFlow(0L)
     val equipmentConfigVersion: StateFlow<Long> = _equipmentConfigVersion.asStateFlow()
 
-    @Volatile
-    var activeUserProfile: UserProfileData? = null
-
     private fun normalizeKey(exerciseName: String): String {
         return exerciseName.trim().lowercase(Locale.ROOT)
     }
+
+    fun isZeroBasePlateLoadedMachine(exerciseName: String): Boolean {
+        val lower = exerciseName.trim().lowercase(Locale.ROOT)
+        if (lower == "pernas_booty_builder_terra_romeno_articulado") return true
+        val isRdlArticulated = (lower.contains("terra romeno") || lower.contains("terra_romeno") || lower.contains("rdl")) &&
+            (lower.contains("articulad") || lower.contains("máquina") || lower.contains("maquina") ||
+                lower.contains("booty builder") || lower.contains("booty_builder") || lower.contains("reverse lunge") ||
+                lower.contains("plate-loaded") || lower.contains("plate loaded"))
+        val isBootyBuilderReverseLunge = (lower.contains("booty builder") || lower.contains("booty_builder")) &&
+            (lower.contains("reverse lunge") || lower.contains("reverse_lunge"))
+        return isRdlArticulated || isBootyBuilderReverseLunge
+    }
+
+    fun isPlateLoadedArticulatedMachine(exerciseName: String, rawEquipment: String? = null): Boolean {
+        val fullLower = "${exerciseName.lowercase(Locale.ROOT)} ${(rawEquipment ?: "").lowercase(Locale.ROOT)}"
+        if (fullLower.contains("halter") || fullLower.contains("dumbbell")) return false
+        if (fullLower.contains("barra / smith") || (fullLower.contains("smith") && !fullLower.contains("anilha"))) return false
+        return fullLower.contains("articulad") ||
+            fullLower.contains("anilha") ||
+            fullLower.contains("plate-loaded") ||
+            fullLower.contains("plate loaded") ||
+            fullLower.contains("booty builder") ||
+            fullLower.contains("booty_builder") ||
+            fullLower.contains("total health") ||
+            fullLower.contains("ultrawod") ||
+            fullLower.contains("power assisted") ||
+            fullLower.contains("v-squat") ||
+            fullLower.contains("agachamento v") ||
+            (fullLower.contains("leg press") && !fullLower.contains("cabo") && !fullLower.contains("pilha")) ||
+            fullLower.contains("hack")
+    }
+
+    fun isPlateLoadedTotalMode(context: Context?, exerciseName: String): Boolean {
+        val key = normalizeKey(exerciseName)
+        plateLoadedTotalModeCache[key]?.let { return it }
+        if (context != null && key.isNotEmpty()) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val isTotal = prefs.getBoolean("eq_plate_mode_total_$key", false)
+            plateLoadedTotalModeCache[key] = isTotal
+            return isTotal
+        }
+        return false
+    }
+
+    fun setPlateLoadedTotalMode(context: Context?, exerciseName: String, isTotalMode: Boolean) {
+        val key = normalizeKey(exerciseName)
+        if (key.isEmpty()) return
+        plateLoadedTotalModeCache[key] = isTotalMode
+        if (context != null) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("eq_plate_mode_total_$key", isTotalMode).apply()
+            _equipmentConfigVersion.value = System.currentTimeMillis()
+        }
+    }
+
+    fun savePlateLoadedTareWeightKg(context: Context?, exerciseName: String, tareKg: Float) {
+        val key = normalizeKey(exerciseName)
+        if (key.isEmpty()) return
+        val validTare = tareKg.coerceIn(0f, 100f)
+        tareWeightKgCache[key] = validTare
+        if (context != null) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putFloat("eq_tare_kg_$key", validTare).apply()
+            _equipmentConfigVersion.value = System.currentTimeMillis()
+        }
+    }
+
+    fun calculatePlateLoadedTotalWeight(
+        plates: List<Double>,
+        baseTareKg: Double = 0.0,
+        isTotalMode: Boolean = false
+    ): Double {
+        val platesSum = plates.sum()
+        val safeBase = baseTareKg.coerceAtLeast(0.0)
+        return if (isTotalMode) safeBase + platesSum else safeBase + (platesSum * 2.0)
+    }
+
+    fun decomposePlateLoadedTarget(
+        targetWeight: Double,
+        baseTareKg: Double = 0.0,
+        availablePlates: List<Double> = listOf(20.0, 10.0, 5.0, 2.5),
+        isTotalMode: Boolean = false
+    ): List<Double> {
+        val safeBase = baseTareKg.coerceAtLeast(0.0)
+        val remainingLoad = (targetWeight - safeBase).coerceAtLeast(0.0)
+        val targetInput = if (isTotalMode) remainingLoad else remainingLoad / 2.0
+        if (targetInput <= 0.0) return emptyList()
+        val sortedPlates = availablePlates.sortedDescending()
+        val result = mutableListOf<Double>()
+        var remaining = targetInput
+        for (plate in sortedPlates) {
+            while (remaining >= plate - 0.001) {
+                result.add(plate)
+                remaining -= plate
+            }
+        }
+        return result
+    }
+
+    @Volatile
+    var activeUserProfile: UserProfileData? = null
 
     private fun canonicalizeCategory(rawCat: String): String {
         val lower = rawCat.lowercase(Locale.ROOT)
@@ -140,7 +239,7 @@ object WeightCalculator {
             fullLower.contains("anilha") || fullLower.contains("articulad") || fullLower.contains("total health") ||
                 fullLower.contains("ultrawod") || fullLower.contains("booty builder") || fullLower.contains("power assisted") ||
                 fullLower.contains("v-squat") || fullLower.contains("agachamento v") ||
-                fullLower.contains("plate_loaded") || fullLower.contains("plate loaded") ||
+                fullLower.contains("plate_loaded") || fullLower.contains("plate loaded") || fullLower.contains("plate-loaded") ||
                 (fullLower.contains("puxada") && (fullLower.contains("máquina") || fullLower.contains("maquina"))) ->
                 "Máquina Articulada / Anilhas"
 
@@ -567,6 +666,10 @@ object WeightCalculator {
             (nameLower.contains("agachamento") && (nameLower.contains("sumô") || nameLower.contains("sumo") || nameLower.contains("goblet") || nameLower.contains("globet")))
         val isMachineOrCable = eqLower.contains("máquina") || eqLower.contains("maquina") || eqLower.contains("polia") || eqLower.contains("cabo")
 
+        if (isZeroBasePlateLoadedMachine(exerciseName)) {
+            return 0.0f
+        }
+
         if (inferredEq.contains("peso corporal") || inferredEq.contains("bodyweight") ||
             nameLower.contains("prancha") || nameLower.contains("flexão") || nameLower.contains("flexao") ||
             nameLower.contains("barra fixa") || nameLower.contains("corrida") || nameLower.contains("caminhada") ||
@@ -628,6 +731,7 @@ object WeightCalculator {
     fun getConsolidatedAthleteLoadKg(exerciseName: String): Float? {
         val lower = exerciseName.trim().lowercase(Locale.ROOT)
         return when {
+            isZeroBasePlateLoadedMachine(exerciseName) -> null
             lower.contains("supino inclinado") && (lower.contains("halter") || lower.contains("dumbbell")) -> 22.0f
             lower.contains("supino declinado") && (lower.contains("total health") || lower.contains("máquina") || lower.contains("maquina") || lower.contains("anilha")) -> 50.0f
             (lower.contains("terra romeno") || lower.contains("rdl")) && !lower.contains("halter") -> 60.0f
@@ -921,23 +1025,24 @@ object WeightCalculator {
                 primaryName.contains("prancha") || primaryName.contains("flexão") || primaryName.contains("flexao") ||
                 (primaryName.contains("abdominal") && !primaryName.contains("máquina") && !primaryName.contains("polia") && !primaryName.contains("cabo"))) -> return "Peso Corporal"
             (primaryName.contains("agachamento") && (primaryName.contains("sumô") || primaryName.contains("sumo") || primaryName.contains("goblet") || primaryName.contains("globet")) && !primaryName.contains("barra")) -> return "Halteres"
+            primaryName.contains("máquina") || primaryName.contains("maquina") || primaryName.contains("machine") || primaryName.contains("articulad") || primaryName.contains("anilha") || primaryName.contains("total health") || primaryName.contains("ultrawod") || primaryName.contains("booty builder") || primaryName.contains("power assisted") || primaryName.contains("v-squat") || primaryName.contains("agachamento v") || primaryName.contains("plate-loaded") || primaryName.contains("plate loaded") || primaryName.contains("reverse lunge") || primaryName.contains("leg press") || primaryName.contains("cadeira") || primaryName.contains("mesa") || primaryName.contains("hack") || primaryName.contains("voador") || primaryName.contains("pec deck") -> return "Máquina"
             primaryName.contains("barra") || primaryName.contains("barbell") || primaryName.contains("rdl") || primaryName.contains("romeno") -> return "Barra"
             primaryName.contains("halter") || primaryName.contains("dumbbell") || primaryName.contains("búlgaro") || primaryName.contains("bulgaro") || primaryName.contains("arnold") || primaryName.contains("serrote") || primaryName.contains("martelo") -> return "Halteres"
             primaryName.contains("polia") || primaryName.contains("cabo") || primaryName.contains("cable") || primaryName.contains("pulley") || primaryName.contains("corda") || primaryName.contains("crossover") || primaryName.contains("cross over") -> return "Polia"
-            primaryName.contains("máquina") || primaryName.contains("maquina") || primaryName.contains("machine") || primaryName.contains("articulad") || primaryName.contains("anilha") || primaryName.contains("total health") || primaryName.contains("ultrawod") || primaryName.contains("booty builder") || primaryName.contains("power assisted") || primaryName.contains("v-squat") || primaryName.contains("agachamento v") || primaryName.contains("leg press") || primaryName.contains("cadeira") || primaryName.contains("mesa") || primaryName.contains("hack") || primaryName.contains("voador") || primaryName.contains("pec deck") -> return "Máquina"
         }
 
         if (eqLower.contains("smith")) return "Smith"
+        if (eqLower.contains("máquina") || eqLower.contains("maquina") || eqLower.contains("machine") || eqLower.contains("placa") || eqLower.contains("anilha") || eqLower.contains("articulad") || eqLower.contains("plate-loaded") || eqLower.contains("plate loaded") || eqLower.contains("leg press")) return "Máquina"
         if (eqLower.contains("barra") || eqLower.contains("barbell")) return "Barra"
         if (eqLower.contains("halter") || eqLower.contains("dumbbell")) return "Halteres"
         if (eqLower.contains("polia") || eqLower.contains("cabo") || eqLower.contains("cable") || eqLower.contains("torre")) return "Polia"
-        if (eqLower.contains("máquina") || eqLower.contains("maquina") || eqLower.contains("machine") || eqLower.contains("placa") || eqLower.contains("anilha") || eqLower.contains("articulad") || eqLower.contains("leg press")) return "Máquina"
         if (eqLower.contains("peso corporal") || eqLower.contains("bodyweight")) return "Peso Corporal"
 
         return when {
             fullLower.contains("smith") -> "Smith"
             fullLower.contains("articulad") || fullLower.contains("anilha") || fullLower.contains("total health") ||
                 fullLower.contains("ultrawod") || fullLower.contains("booty builder") || fullLower.contains("power assisted") ||
+                fullLower.contains("plate-loaded") || fullLower.contains("plate loaded") || fullLower.contains("reverse lunge") ||
                 fullLower.contains("v-squat") || fullLower.contains("agachamento v") -> "Máquina"
             (fullLower.contains("agachamento") && (fullLower.contains("sumô") || fullLower.contains("sumo") || fullLower.contains("goblet") || fullLower.contains("globet"))) ||
                 fullLower.contains("halter") || fullLower.contains("dumbbell") ||

@@ -120,7 +120,10 @@ class HybridSlotAuditAndSelectionTest {
 
     @Test
     fun audit_allProtocolsTemplatesAndCatalogHaveZeroIncompatibleHybridSlots() {
-        val allowedSingleMachineSlashNames = setOf("V-Squat / Agachamento V (Total Health)")
+        val allowedSingleMachineSlashNames = setOf(
+            "V-Squat / Agachamento V (Total Health)",
+            "Terra Romeno na Máquina Articulada (Booty Builder Reverse Lunge / Plate-Loaded)"
+        )
 
         TemplatesAndExercises.BASE_EXERCISES.forEach { catalogEx ->
             if (catalogEx.name !in allowedSingleMachineSlashNames) {

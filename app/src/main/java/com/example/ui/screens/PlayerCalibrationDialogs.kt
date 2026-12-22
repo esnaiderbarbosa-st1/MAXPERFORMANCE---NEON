@@ -371,7 +371,30 @@ internal fun PlayerInlineSetEditDialog(
         focusRequester.requestFocus()
     }
 
-    val initialStr = if (targetField == "weight") initialWeightStr else initialRepsStr
+    val context = LocalContext.current
+    val isAbdominal = ex.category.lowercase() == "abdominais" || ex.category.lowercase() == "abdominal"
+    val isPlateLoadedMachine = !isAbdominal && WeightCalculator.isPlateLoadedArticulatedMachine(ex.name, ex.equipment)
+    val tareKg = remember(ex.name) {
+        if (isPlateLoadedMachine) WeightCalculator.getSavedTareWeightKg(context, ex.name) else 0f
+    }
+    var isTotalPlateMode by remember(editingKey, ex.name) {
+        mutableStateOf(
+            if (isPlateLoadedMachine) WeightCalculator.isPlateLoadedTotalMode(context, ex.name) else true
+        )
+    }
+
+    val initialStr = remember(editingKey, targetField, isPlateLoadedMachine) {
+        if (targetField == "weight") {
+            if (isPlateLoadedMachine && !isTotalPlateMode) {
+                val perSide = ((set.weight - tareKg).coerceAtLeast(0f)) / 2f
+                if (perSide % 1f == 0f) perSide.toInt().toString() else String.format(Locale.US, "%.1f", perSide)
+            } else {
+                initialWeightStr
+            }
+        } else {
+            initialRepsStr
+        }
+    }
     var textFieldValue by remember(editingKey, targetField) {
         mutableStateOf(
             TextFieldValue(
@@ -381,12 +404,15 @@ internal fun PlayerInlineSetEditDialog(
         )
     }
 
-    val isAbdominal = ex.category.lowercase() == "abdominais" || ex.category.lowercase() == "abdominal"
     val inferredEq = WeightCalculator.inferEquipment(ex.name, ex.equipment)
-    val weightLabelText = if (isAbdominal) "Tempo (Segundos)"
-    else if (inferredEq.equals("Halteres", ignoreCase = true)) "Peso por halter (kg)"
-    else if (inferredEq.equals("Barra", ignoreCase = true)) "Peso total com barra (kg)"
-    else "Peso (kg)"
+    val weightLabelText = when {
+        isAbdominal -> "Tempo (Segundos)"
+        isPlateLoadedMachine && !isTotalPlateMode -> "Anilhas por lado (kg)"
+        isPlateLoadedMachine && isTotalPlateMode -> "Carga total na máquina (kg)"
+        inferredEq.equals("Halteres", ignoreCase = true) -> "Peso por halter (kg)"
+        inferredEq.equals("Barra", ignoreCase = true) -> "Peso total com barra (kg)"
+        else -> "Peso (kg)"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -398,34 +424,97 @@ internal fun PlayerInlineSetEditDialog(
             )
         },
         text = {
-            OutlinedTextField(
-                value = textFieldValue,
-                onValueChange = { newValue -> textFieldValue = newValue },
-                label = { Text(if (targetField == "weight") weightLabelText else "Repetições") },
-                placeholder = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (targetField == "weight" && isPlateLoadedMachine) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(false to "Por lado (x2)", true to "Total").forEach { (modeTotal, label) ->
+                            val selected = isTotalPlateMode == modeTotal
+                            androidx.compose.material3.Surface(
+                                onClick = {
+                                    if (isTotalPlateMode != modeTotal) {
+                                        val currentInput = textFieldValue.text.replace(',', '.').toFloatOrNull() ?: 0f
+                                        val currentTotal = if (isTotalPlateMode) currentInput else (tareKg + currentInput * 2f)
+                                        isTotalPlateMode = modeTotal
+                                        WeightCalculator.setPlateLoadedTotalMode(context, ex.name, modeTotal)
+                                        val converted = if (modeTotal) {
+                                            currentTotal
+                                        } else {
+                                            ((currentTotal - tareKg).coerceAtLeast(0f)) / 2f
+                                        }
+                                        val formatted = if (converted % 1f == 0f) {
+                                            converted.toInt().toString()
+                                        } else {
+                                            String.format(Locale.US, "%.1f", converted)
+                                        }
+                                        textFieldValue = TextFieldValue(
+                                            text = formatted,
+                                            selection = TextRange(0, formatted.length)
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) Primary else Color.White.copy(alpha = 0.06f),
+                                border = BorderStroke(1.dp, if (selected) Primary else Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) Color.Black else Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = textFieldValue,
+                    onValueChange = { newValue -> textFieldValue = newValue },
+                    label = { Text(if (targetField == "weight") weightLabelText else "Repetições") },
+                    placeholder = {
+                        Text(
+                            text = if (targetField == "weight") (if (isAbdominal) "${set.weight.toInt()}" else "${set.weight}") else "${set.reps}",
+                            color = Color.White.copy(alpha = 0.4f)
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Primary,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                        focusedLabelColor = Primary,
+                        unfocusedLabelColor = Color.White,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+                )
+                if (targetField == "weight" && isPlateLoadedMachine) {
+                    val parsedVal = textFieldValue.text.replace(',', '.').toFloatOrNull() ?: 0f
+                    val previewTotal = if (isTotalPlateMode) parsedVal else (tareKg + parsedVal * 2f).coerceAtLeast(0f)
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (targetField == "weight") (if (isAbdominal) "${set.weight.toInt()}" else "${set.weight}") else "${set.reps}",
-                        color = Color.White.copy(alpha = 0.4f)
+                        text = "Total registrado: ${WeightCalculator.formatStepNumber(previewTotal)} kg (Base inicial: ${WeightCalculator.formatStepNumber(tareKg)} kg)",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 11.sp
                     )
-                },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Primary,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                    focusedLabelColor = Primary,
-                    unfocusedLabelColor = Color.White,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White
-                ),
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
-            )
+                }
+            }
         },
         confirmButton = {
             Button(
                 onClick = {
                     if (targetField == "weight") {
                         var w = textFieldValue.text.replace(',', '.').toFloatOrNull() ?: set.weight
-                        if (inferredEq.equals("Halteres", ignoreCase = true) || ex.equipment.contains("halter", ignoreCase = true)) {
+                        if (isPlateLoadedMachine && !isTotalPlateMode) {
+                            w = (tareKg + w * 2f).coerceAtLeast(0f)
+                        } else if (inferredEq.equals("Halteres", ignoreCase = true) || ex.equipment.contains("halter", ignoreCase = true)) {
                             w = WeightCalculator.roundToAvailableWeight(w, "Halteres")
                         }
                         onSaveWeight(w)

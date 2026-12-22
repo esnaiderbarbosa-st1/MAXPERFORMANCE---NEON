@@ -52,7 +52,7 @@ object WorkoutProtocolsRepository {
             frequency = "3x por semana (Ciclo A → B → C)",
             description = "Ênfase Posterior / Glúteos Anti-Fadiga SNC (Zig-Zag Inferior ⇄ Superior) — RDL como único axial e costura alternada com superiores.",
             exercises = listOf(
-                ProtocolExercise("Terra Romeno com Barra (RDL)", "ou Stiff com Barra", 4, "8-10", "1. Perna (Único Axial da Sessão): Coluna perfeitamente neutra e peito aberto, descendo a barra rente às canelas.", "Posterior de Coxa", restTimeSeconds = 120),
+                ProtocolExercise("Terra Romeno com Barra (RDL)", "ou Stiff com Barra, Terra Romeno na Máquina Articulada", 4, "8-10", "1. Perna (Único Axial da Sessão): Coluna perfeitamente neutra e peito aberto, descendo a barra rente às canelas.", "Posterior de Coxa", restTimeSeconds = 120),
                 ProtocolExercise("Supino Inclinado Halteres", "ou Supino Inclinado com Barra", 3, "8-12", "2. Superior Empurrar (Descanso Lombar): Composto multiarticular com banco a 30°-45°.", "Peito", restTimeSeconds = 90),
                 ProtocolExercise("Standing Hip Thrust", "ou Elevação Pélvica Articulada (Disco — Total Health)", 3, "8-12", "3. Perna / Glúteo: Extensão potente de quadril focando em glúteos com zero compressão axial.", "Glúteos", restTimeSeconds = 90),
                 ProtocolExercise("Remada Sentada na Máquina (Torre de Placas)", "ou Remada Baixa Triângulo", 3, "8-12", "4. Superior Puxar (Torre de Placas • Zero Carga Axial Lombar): Tracionamento dorsal guiado poupando o SNC e eretores da espinha.", "Costas", restTimeSeconds = 90),
@@ -378,6 +378,17 @@ object WorkoutProtocolsRepository {
         val all = com.example.constants.TemplatesAndExercises.ALL_EXERCISES
         all.firstOrNull { it.name.trim().equals(clean, ignoreCase = true) }?.let { return it }
 
+        val cleanLower = clean.lowercase()
+        if (cleanLower.contains("terra romeno") &&
+            (cleanLower.contains("máquina") || cleanLower.contains("maquina") || cleanLower.contains("articulad") ||
+                cleanLower.contains("booty builder") || cleanLower.contains("reverse lunge") || cleanLower.contains("plate-loaded"))
+        ) {
+            all.firstOrNull { it.id == "pernas_booty_builder_terra_romeno_articulado" }?.let { return it }
+        }
+        if (cleanLower.contains("booty builder") && cleanLower.contains("reverse lunge")) {
+            all.firstOrNull { it.id == "pernas_booty_builder_terra_romeno_articulado" }?.let { return it }
+        }
+
         fun normalizeOption(str: String): String {
             return str.trim().lowercase()
                 .replace("(rdl)", "")
@@ -401,6 +412,8 @@ object WorkoutProtocolsRepository {
         val targetIsBarbell = targetLower.contains("barra") || targetLower.contains("rdl")
         val targetIsCable = targetLower.contains("polia") || targetLower.contains("cabo") || targetLower.contains("pulley")
         val targetIsSmith = targetLower.contains("smith")
+        val targetIsMachine = targetLower.contains("máquina") || targetLower.contains("maquina") ||
+            targetLower.contains("articulad") || targetLower.contains("anilha") || targetLower.contains("booty builder")
 
         return all.firstOrNull { ex ->
             val exLower = ex.name.lowercase()
@@ -409,11 +422,14 @@ object WorkoutProtocolsRepository {
             val exIsBarbell = exLower.contains("barra") || exEquipLower.contains("barra")
             val exIsCable = exLower.contains("polia") || exLower.contains("cabo") || exLower.contains("pulley") || exEquipLower.contains("polia")
             val exIsSmith = exLower.contains("smith") || exEquipLower.contains("smith")
+            val exIsMachine = exLower.contains("máquina") || exLower.contains("maquina") || exLower.contains("articulad") ||
+                exEquipLower.contains("máquina") || exEquipLower.contains("maquina")
 
             val compatibleEquip = (!targetIsDumbbell || exIsDumbbell) &&
                 (!targetIsBarbell || exIsBarbell) &&
                 (!targetIsCable || exIsCable) &&
-                (!targetIsSmith || exIsSmith)
+                (!targetIsSmith || exIsSmith) &&
+                (!targetIsMachine || exIsMachine)
 
             compatibleEquip && normalizeOption(ex.name) == normTarget
         }

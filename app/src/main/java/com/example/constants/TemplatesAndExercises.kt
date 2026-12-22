@@ -1994,7 +1994,8 @@ object TemplatesAndExercises {
             equipment = "Barra",
             exerciseType = "Composto",
             compound = true,
-            equipmentTypes = listOf(EquipmentType.BARBELL)
+            equipmentTypes = listOf(EquipmentType.BARBELL),
+            substitutionGroupId = "sub_rdl"
         ),
         Exercise(
             id = "costas_17",
@@ -2582,6 +2583,41 @@ object TemplatesAndExercises {
             equipmentTypes = listOf(EquipmentType.PLATE_LOADED, EquipmentType.MACHINE),
             substitutionGroupId = "sub_flexora_pernas",
             illustrationId = "ex_cadeira_flexora_sentado"
+        ),
+        Exercise(
+            id = "pernas_booty_builder_terra_romeno_articulado",
+            name = "Terra Romeno na Máquina Articulada (Booty Builder Reverse Lunge / Plate-Loaded)",
+            category = "Pernas",
+            primaryMuscle = "Posteriores de coxa (isquiotibiais) e glúteos",
+            secondaryMuscles = listOf("Eretores da espinha / lombar", "Core"),
+            description = "Terra Romeno (RDL) em máquina articulada plate-loaded com suportes independentes para anilhas e alças laterais (Ref. Pernas #13). Foco em posteriores de coxa e glúteos com estabilidade articular.",
+            muscles = listOf("Pernas", "Isquiotibiais", "Glúteos", "Lombar", "Core"),
+            difficulty = "Intermediário",
+            movementPattern = "HINGE",
+            equipment = "Máquina Articulada / Anilhas",
+            exerciseType = "Composto",
+            isUnilateral = false,
+            weightIncrement = 5.0f,
+            compound = true,
+            bilateral = true,
+            unilateral = false,
+            warmupNeeded = true,
+            skillRequirement = "Basic",
+            fatigueCost = 1.6,
+            recoveryIndex = 1.1,
+            averageExecutionTime = 50,
+            averageSetupTime = 60,
+            preferredMethods = listOf("straight_sets", "top_set", "back_off"),
+            contraindicatedMethods = listOf("cluster", "myo_reps"),
+            preferredProgressions = listOf("double_progression", "linear"),
+            weightProfile = "PLATE_LOADED_MACHINE",
+            recommendedRepRange = "8-12",
+            recommendedRestRange = "90-120",
+            injuryRisk = "Low",
+            technicalComplexity = "Low",
+            equipmentTypes = listOf(EquipmentType.PLATE_LOADED, EquipmentType.MACHINE),
+            substitutionGroupId = "sub_rdl",
+            illustrationId = "ex_stiff"
         ),
         // Cluster CORE / ESTABILIZADORES (Abdominais)
         Exercise(

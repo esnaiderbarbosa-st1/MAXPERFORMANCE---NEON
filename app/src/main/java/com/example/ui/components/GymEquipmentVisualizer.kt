@@ -78,8 +78,18 @@ fun GymEquipmentVisualizer(
                 BodyweightVisual(additionalWeight = weight)
             }
             else -> {
-                // Barra / Articulado / Smith — Barra com Anilhas redondas
-                BarbellVisual(weight = weight.coerceAtLeast(20f))
+                val isPlateLoadedArticulated = com.example.utils.WeightCalculator.isPlateLoadedArticulatedMachine(exerciseName, equipment)
+                if (isPlateLoadedArticulated && weight <= 0f) {
+                    Text(
+                        text = "0 kg (Base)",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    // Barra / Articulado / Smith — Barra com Anilhas redondas
+                    BarbellVisual(weight = if (isPlateLoadedArticulated) weight + 20f else weight.coerceAtLeast(20f))
+                }
             }
         }
     }

@@ -136,11 +136,26 @@ fun WeightAdjustmentBottomSheet(
     }
     val eq = (equipment + " " + effectiveEquipment + " " + exerciseName).lowercase()
     val isDumbbell = eq.contains("halter") || eq.contains("dumbbell")
-    val isBarbell = !isDumbbell && (eq.contains("barra") || eq.contains("smith") || eq.contains("barbell") || eq.contains("articulad") || eq.contains("leg press") || eq.contains("hack"))
-    val isMachine = !isDumbbell && !isBarbell && (eq.contains("máquina") || eq.contains("maquina") || eq.contains("polia") || eq.contains("cabo") || eq.contains("cable") || eq.contains("machine") || eq.contains("placa") || eq.contains("pilha") || eq.contains("crossover") || eq.contains("pulley") || eq.contains("puxada") || eq.contains("extensora") || eq.contains("flexora") || eq.contains("abdutora") || eq.contains("adutora") || eq.contains("voador") || eq.contains("pec deck"))
+    val isPlateLoadedMachine = !isDumbbell && com.example.utils.WeightCalculator.isPlateLoadedArticulatedMachine(exerciseName, equipment)
+    val isBarbell = !isDumbbell && !isPlateLoadedMachine && (eq.contains("barra") || eq.contains("smith") || eq.contains("barbell"))
+    val isMachine = !isDumbbell && !isBarbell && !isPlateLoadedMachine && (eq.contains("máquina") || eq.contains("maquina") || eq.contains("polia") || eq.contains("cabo") || eq.contains("cable") || eq.contains("machine") || eq.contains("placa") || eq.contains("pilha") || eq.contains("crossover") || eq.contains("pulley") || eq.contains("puxada") || eq.contains("extensora") || eq.contains("flexora") || eq.contains("abdutora") || eq.contains("adutora") || eq.contains("voador") || eq.contains("pec deck"))
     val isBodyweight = eq.contains("peso corporal") || eq.contains("bodyweight")
-    
-    val barWeight = if (isBarbell) 20.0 else 0.0
+
+    var isTotalPlateMode by remember(exerciseName) {
+        mutableStateOf(
+            if (isPlateLoadedMachine) com.example.utils.WeightCalculator.isPlateLoadedTotalMode(context, exerciseName) else false
+        )
+    }
+    var machineTareKg by remember(exerciseName) {
+        mutableStateOf(
+            if (isPlateLoadedMachine) com.example.utils.WeightCalculator.getSavedTareWeightKg(context, exerciseName).toDouble() else 0.0
+        )
+    }
+    val barWeight = when {
+        isBarbell -> 20.0
+        isPlateLoadedMachine -> machineTareKg
+        else -> 0.0
+    }
     
     var currentPlates by remember { mutableStateOf(emptyList<Double>()) }
     var selectedDumbbellWeight by remember(targetWeight) {
@@ -154,13 +169,20 @@ fun WeightAdjustmentBottomSheet(
     var showEditPlates by remember { mutableStateOf(false) }
     
     // Calculate initial plate assembly based on targetWeight
-    LaunchedEffect(targetWeight, availablePlatesState, effectiveEquipment, isDumbbell) {
+    LaunchedEffect(targetWeight, availablePlatesState, effectiveEquipment, isDumbbell, isPlateLoadedMachine, machineTareKg, isTotalPlateMode) {
         if (isDumbbell) {
             selectedDumbbellWeight = com.example.utils.WeightCalculator.roundToAvailableWeight(
                 targetWeight.toFloat().coerceAtLeast(1f),
                 "Halteres"
             ).toDouble()
             currentPlates = listOf(selectedDumbbellWeight)
+        } else if (isPlateLoadedMachine) {
+            currentPlates = com.example.utils.WeightCalculator.decomposePlateLoadedTarget(
+                targetWeight = targetWeight,
+                baseTareKg = barWeight,
+                availablePlates = availablePlatesState,
+                isTotalMode = isTotalPlateMode
+            )
         } else {
             val safeTarget = if (isBarbell && targetWeight < barWeight && targetWeight > 0.0) {
                 if (targetWeight <= 10.0) barWeight + (targetWeight * 2.0) else barWeight
@@ -177,12 +199,20 @@ fun WeightAdjustmentBottomSheet(
         }
     }
     
-    val currentTotal = if (isDumbbell) {
-        selectedDumbbellWeight
-    } else {
-        barWeight + (if (isBarbell) currentPlates.sum() * 2.0 else currentPlates.sum())
+    val currentTotal = when {
+        isDumbbell -> selectedDumbbellWeight
+        isPlateLoadedMachine -> com.example.utils.WeightCalculator.calculatePlateLoadedTotalWeight(
+            plates = currentPlates,
+            baseTareKg = barWeight,
+            isTotalMode = isTotalPlateMode
+        )
+        else -> barWeight + (if (isBarbell) currentPlates.sum() * 2.0 else currentPlates.sum())
     }
-    val currentPerSide = if (isBarbell) currentPlates.sum() else currentTotal
+    val currentPerSide = when {
+        isPlateLoadedMachine -> if (isTotalPlateMode) currentPlates.sum() / 2.0 else currentPlates.sum()
+        isBarbell -> currentPlates.sum()
+        else -> currentTotal
+    }
     val isExact = if (isDumbbell) true else Math.abs(currentTotal - targetWeight) < 0.01
     
     val MAX_PER_SIDE = 8
@@ -252,6 +282,14 @@ fun WeightAdjustmentBottomSheet(
                             Text(
                                 text = if (isBarbell) {
                                     "${if (currentPerSide % 1.0 == 0.0) currentPerSide.toInt().toString() else String.format(Locale.US, "%.1f", currentPerSide)} kg por lado (+ ${barWeight.toInt()}kg barra)"
+                                } else if (isPlateLoadedMachine) {
+                                    val platesText = if (isTotalPlateMode) {
+                                        val totalPlatesKg = currentPlates.sum()
+                                        "${if (totalPlatesKg % 1.0 == 0.0) totalPlatesKg.toInt().toString() else String.format(Locale.US, "%.1f", totalPlatesKg)} kg em anilhas (Total)"
+                                    } else {
+                                        "${if (currentPerSide % 1.0 == 0.0) currentPerSide.toInt().toString() else String.format(Locale.US, "%.1f", currentPerSide)} kg por lado"
+                                    }
+                                    if (barWeight > 0.0) "$platesText (+ ${barWeight.toInt()}kg base)" else "$platesText (base 0 kg)"
                                 } else if (isDumbbell) {
                                     "Carga por halter (1 em cada mão)"
                                 } else if (isMachine) {
@@ -283,9 +321,14 @@ fun WeightAdjustmentBottomSheet(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isBarbell) {
+                                if (isBarbell || isPlateLoadedMachine) {
+                                    val visualPlatesPerSide = if (isPlateLoadedMachine && isTotalPlateMode) {
+                                        greedyPlateSelection(currentPlates.sum() / 2.0, availablePlatesState)
+                                    } else {
+                                        currentPlates
+                                    }
                                     BarbellVisualization(
-                                        platesPerSide = currentPlates,
+                                        platesPerSide = visualPlatesPerSide,
                                         barWeight = barWeight,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -346,6 +389,89 @@ fun WeightAdjustmentBottomSheet(
                                     Text("Barra olímpica", modifier = Modifier.padding(start = 6.dp), color = TextSecondary, fontSize = 13.sp)
                                 }
                                 Text("${barWeight.toInt()} kg", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        } else if (isPlateLoadedMachine) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "MODO DE REGISTRO DAS ANILHAS",
+                                color = Color.White.copy(alpha = 0.45f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.5.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(false to "Por lado (x2)", true to "Total (soma)").forEach { (modeTotal, label) ->
+                                    val selected = isTotalPlateMode == modeTotal
+                                    Surface(
+                                        onClick = {
+                                            if (isTotalPlateMode != modeTotal) {
+                                                com.example.utils.AudioSynth.playTickSound()
+                                                val preservedTotal = currentTotal
+                                                isTotalPlateMode = modeTotal
+                                                com.example.utils.WeightCalculator.setPlateLoadedTotalMode(context, exerciseName, modeTotal)
+                                                currentPlates = com.example.utils.WeightCalculator.decomposePlateLoadedTarget(
+                                                    targetWeight = preservedTotal,
+                                                    baseTareKg = barWeight,
+                                                    availablePlates = availablePlatesState,
+                                                    isTotalMode = modeTotal
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) Primary else Color.White.copy(alpha = 0.06f),
+                                        border = BorderStroke(1.dp, if (selected) Primary else Color.White.copy(alpha = 0.12f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag(if (modeTotal) "plate_mode_total" else "plate_mode_per_side")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+                                            Text(
+                                                text = label,
+                                                color = if (selected) Color.Black else Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Base inicial da máquina", color = TextSecondary, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(0.0 to "0 kg", 10.0 to "10 kg").forEach { (tareVal, label) ->
+                                        val isTareSel = kotlin.math.abs(machineTareKg - tareVal) < 0.05
+                                        Surface(
+                                            onClick = {
+                                                com.example.utils.AudioSynth.playTickSound()
+                                                machineTareKg = tareVal
+                                                com.example.utils.WeightCalculator.savePlateLoadedTareWeightKg(context, exerciseName, tareVal.toFloat())
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isTareSel) Primary.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f),
+                                            border = BorderStroke(1.dp, if (isTareSel) Primary else Color.White.copy(alpha = 0.12f)),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                Text(
+                                                    text = label,
+                                                    color = if (isTareSel) Primary else Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         
@@ -423,9 +549,14 @@ fun WeightAdjustmentBottomSheet(
                                 }
                             }
                         } else {
-                            // Current plate composition ("Por lado" / "Carregado")
+                            // Current plate composition ("Por lado" / "Total" / "Carregado")
                             Text(
-                                text = if (isBarbell) "POR LADO (TOQUE PARA REMOVER)" else "CARGA ATUAL (TOQUE PARA REMOVER)",
+                                text = when {
+                                    isBarbell -> "POR LADO (TOQUE PARA REMOVER)"
+                                    isPlateLoadedMachine && !isTotalPlateMode -> "ANILHAS POR LADO (TOQUE PARA REMOVER)"
+                                    isPlateLoadedMachine && isTotalPlateMode -> "ANILHAS TOTAIS DA MÁQUINA (TOQUE PARA REMOVER)"
+                                    else -> "CARGA ATUAL (TOQUE PARA REMOVER)"
+                                },
                                 color = Color.White.copy(alpha = 0.4f),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Black,
