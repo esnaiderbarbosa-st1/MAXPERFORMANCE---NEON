@@ -253,8 +253,8 @@ internal fun MainViewModel.toggleSetCompletionImpl(exerciseIndex: Int, setIndex:
                         if (isWeightPR || isRepsPR) {
                             prSetIds.value = prSetIds.value + set.id
 
-                            val formattedMaxWeight = if (overallMaxWeight % 1 == 0f) "${overallMaxWeight.toInt()} kg" else "$overallMaxWeight kg"
-                            val formattedSetWeight = if (set.weight % 1 == 0f) "${set.weight.toInt()} kg" else "${set.weight} kg"
+                            val formattedMaxWeight = "${WeightCalculator.formatStepNumber(overallMaxWeight)} kg"
+                            val formattedSetWeight = "${WeightCalculator.formatStepNumber(set.weight)} kg"
 
                             val previousValue = if (isWeightPR) {
                                 if (overallMaxWeight > 0f) formattedMaxWeight else "Nenhum"
@@ -315,67 +315,110 @@ internal fun MainViewModel.updateSetMetricsImpl(exerciseIndex: Int, setIndex: In
     val currentExs = activeExercises.value.toMutableList()
     if (exerciseIndex in currentExs.indices) {
         val ex = currentExs[exerciseIndex]
-        val currentSets = ex.sets.toMutableList()
+        var currentSets = ex.sets.toMutableList()
         if (setIndex in currentSets.indices) {
+            val appContext = getApplication<Application>()
             val set = currentSets[setIndex]
             val oldReps = set.reps
             val oldWeight = set.weight
             val newReps = (oldReps + repsDelta).coerceAtLeast(1)
             val inferredEq = WeightCalculator.inferEquipment(ex.name, ex.equipment)
-            val hasCustomStep = WeightCalculator.hasExplicitCustomStep(getApplication<Application>(), ex.name)
-            val savedCategory = WeightCalculator.getSavedEquipmentCategory(getApplication<Application>(), ex.name, ex.equipment)
-            val isDumbbell = savedCategory.contains("halter", ignoreCase = true) ||
-                inferredEq.contains("halter", ignoreCase = true) ||
-                ex.equipment.contains("halter", ignoreCase = true)
+            val isLbs = WeightCalculator.isLbsMode(appContext, ex.name)
+            val hasCustomStep = WeightCalculator.hasExplicitCustomStep(appContext, ex.name)
+            val savedCategory = WeightCalculator.getSavedEquipmentCategory(appContext, ex.name, ex.equipment)
+            val isDumbbell = WeightCalculator.isDumbbellEquipment(savedCategory) ||
+                WeightCalculator.isDumbbellEquipment(inferredEq) ||
+                WeightCalculator.isDumbbellEquipment(ex.equipment)
+            val isBarbell = !isDumbbell &&
+                WeightCalculator.isBarbellOrSmithEquipment(savedCategory) &&
+                !savedCategory.contains("articulad", ignoreCase = true) &&
+                !savedCategory.contains("anilha", ignoreCase = true)
+            val isPlateMachine = !isDumbbell && !isBarbell &&
+                WeightCalculator.isPlateOrStackMachine(ex.name, ex.equipment, savedCategory)
+            val fallbackStep = WeightCalculator.getSavedWeightStep(appContext, ex.name, ex.equipment, oldWeight)
+
             val newWeight = when {
                 weightDelta == 0f -> {
-                    if (isDumbbell && !hasCustomStep) WeightCalculator.roundToAvailableWeight(oldWeight, "Halteres") else oldWeight
+                    when {
+                        isDumbbell && !isLbs -> WeightCalculator.roundToAvailableWeight(oldWeight, "Halteres")
+                        isBarbell && !isLbs -> WeightCalculator.snapBarbellWeight(oldWeight, minWeight = 0f)
+                        else -> oldWeight
+                    }
                 }
-                hasCustomStep -> {
-                    (java.lang.Math.round((oldWeight + weightDelta) * 100f) / 100f).coerceAtLeast(0f)
-                }
-                isDumbbell -> WeightCalculator.stepWeightForEquipment(
+                !isLbs && isDumbbell -> WeightCalculator.stepWeightForEquipment(
                     currentWeight = oldWeight,
                     increase = weightDelta > 0f,
                     equipment = "Halteres",
                     exerciseName = ex.name,
-                    context = getApplication<Application>()
+                    context = appContext
                 )
-                else -> (java.lang.Math.round((oldWeight + weightDelta) * 100f) / 100f).coerceAtLeast(0f)
+                !isLbs && isBarbell -> WeightCalculator.stepWeightForEquipment(
+                    currentWeight = oldWeight,
+                    increase = weightDelta > 0f,
+                    equipment = savedCategory,
+                    exerciseName = ex.name,
+                    context = appContext
+                )
+                hasCustomStep -> {
+                    WeightCalculator.roundClean((oldWeight + weightDelta).coerceAtLeast(0f))
+                }
+                else -> WeightCalculator.roundClean((oldWeight + weightDelta).coerceAtLeast(0f))
             }
 
-            currentSets[setIndex] = set.copy(reps = newReps, weight = newWeight)
+            currentSets[setIndex] = set.copy(
+                reps = newReps,
+                weight = newWeight,
+                isManualWeight = if (weightDelta != 0f) true else set.isManualWeight
+            )
 
-            val distinctWeights = ex.sets.map { it.weight }.distinct()
-            val isProgressiveLoad = distinctWeights.size > 1 ||
-                ex.progressionType.equals("Carga", ignoreCase = true) ||
-                ex.progressionType.contains("progress", ignoreCase = true)
-
-            for (i in (setIndex + 1) until currentSets.size) {
-                val subSet = currentSets[i]
-                if (subSet.completed) continue
-                var subReps = subSet.reps
-                var subWeight = subSet.weight
-
+            if (weightDelta != 0f && isPlateMachine) {
+                currentSets = WeightCalculator.applyExcelPlateMachineProgression(
+                    sets = currentSets,
+                    editedIndex = setIndex,
+                    fallbackStep = fallbackStep,
+                    setType = set.setType
+                ).toMutableList()
                 if (repsDelta != 0) {
-                    subReps = newReps
-                }
-
-                if (weightDelta != 0f) {
-                    val rawSubWeight = if (isProgressiveLoad) {
-                        val ratio = if (oldWeight > 0f) newWeight / oldWeight else 1f
-                        (java.lang.Math.round(subSet.weight * ratio * 100f) / 100f).coerceAtLeast(0f)
-                    } else {
-                        (java.lang.Math.round(newWeight * 100f) / 100f).coerceAtLeast(0f)
-                    }
-                    subWeight = if (isDumbbell && !hasCustomStep) {
-                        WeightCalculator.roundToAvailableWeight(rawSubWeight, "Halteres")
-                    } else {
-                        rawSubWeight
+                    for (i in (setIndex + 1) until currentSets.size) {
+                        val subSet = currentSets[i]
+                        if (!subSet.completed) {
+                            currentSets[i] = subSet.copy(reps = newReps)
+                        }
                     }
                 }
+            } else {
+                val distinctWeights = ex.sets.map { it.weight }.distinct()
+                val isProgressiveLoad = distinctWeights.size > 1 ||
+                    set.setType == SetType.PYRAMID_UP ||
+                    ex.progressionType.equals("Carga", ignoreCase = true) ||
+                    ex.progressionType.contains("progress", ignoreCase = true)
+                val effectiveDelta = WeightCalculator.roundClean(newWeight - oldWeight)
 
-                currentSets[i] = subSet.copy(reps = subReps, weight = subWeight)
+                for (i in (setIndex + 1) until currentSets.size) {
+                    val subSet = currentSets[i]
+                    if (subSet.completed) continue
+                    var subReps = subSet.reps
+                    var subWeight = subSet.weight
+
+                    if (repsDelta != 0) {
+                        subReps = newReps
+                    }
+
+                    if (weightDelta != 0f && !subSet.isManualWeight) {
+                        val rawSubWeight = if (isProgressiveLoad) {
+                            WeightCalculator.roundClean((subSet.weight + effectiveDelta).coerceAtLeast(0f))
+                        } else {
+                            WeightCalculator.roundClean(newWeight)
+                        }
+                        subWeight = when {
+                            !isLbs && isDumbbell -> WeightCalculator.roundToAvailableWeight(rawSubWeight, "Halteres")
+                            !isLbs && isBarbell -> WeightCalculator.snapBarbellWeight(rawSubWeight, minWeight = 0f)
+                            else -> rawSubWeight
+                        }
+                    }
+
+                    currentSets[i] = subSet.copy(reps = subReps, weight = subWeight)
+                }
             }
 
             currentExs[exerciseIndex] = ex.copy(sets = currentSets)
@@ -394,37 +437,79 @@ internal fun MainViewModel.setSetMetricsImpl(exerciseIndex: Int, setIndex: Int, 
     val currentExs = activeExercises.value.toMutableList()
     if (exerciseIndex in currentExs.indices) {
         val ex = currentExs[exerciseIndex]
-        val currentSets = ex.sets.toMutableList()
+        var currentSets = ex.sets.toMutableList()
         if (setIndex in currentSets.indices) {
+            val appContext = getApplication<Application>()
             val set = currentSets[setIndex]
             val oldReps = set.reps
             val oldWeight = set.weight
             val newReps = reps.coerceAtLeast(1)
             val inferredEq = WeightCalculator.inferEquipment(ex.name, ex.equipment)
-            val isDumbbell = inferredEq.contains("halter", ignoreCase = true) || ex.equipment.contains("halter", ignoreCase = true)
-            val newWeight = if (isDumbbell) {
-                WeightCalculator.roundToAvailableWeight(weight.coerceAtLeast(1f), "Halteres")
-            } else {
-                weight.coerceAtLeast(0f)
+            val isLbs = WeightCalculator.isLbsMode(appContext, ex.name)
+            val savedCategory = WeightCalculator.getSavedEquipmentCategory(appContext, ex.name, ex.equipment)
+            val isDumbbell = WeightCalculator.isDumbbellEquipment(savedCategory) ||
+                WeightCalculator.isDumbbellEquipment(inferredEq) ||
+                WeightCalculator.isDumbbellEquipment(ex.equipment)
+            val isBarbell = !isDumbbell &&
+                WeightCalculator.isBarbellOrSmithEquipment(savedCategory) &&
+                !savedCategory.contains("articulad", ignoreCase = true) &&
+                !savedCategory.contains("anilha", ignoreCase = true)
+            val isPlateMachine = !isDumbbell && !isBarbell &&
+                WeightCalculator.isPlateOrStackMachine(ex.name, ex.equipment, savedCategory)
+            val fallbackStep = WeightCalculator.getSavedWeightStep(appContext, ex.name, ex.equipment, weight)
+
+            val newWeight = when {
+                !isLbs && isDumbbell -> WeightCalculator.roundToAvailableWeight(weight.coerceAtLeast(2f), "Halteres")
+                !isLbs && isBarbell -> WeightCalculator.snapBarbellWeight(weight.coerceAtLeast(0f), minWeight = 0f)
+                else -> WeightCalculator.roundClean(weight.coerceAtLeast(0f))
             }
+            val weightChanged = kotlin.math.abs(newWeight - oldWeight) > 0.001f
 
-            currentSets[setIndex] = set.copy(reps = newReps, weight = newWeight)
+            currentSets[setIndex] = set.copy(
+                reps = newReps,
+                weight = newWeight,
+                isManualWeight = set.isManualWeight || weightChanged
+            )
 
-            if (set.setType == SetType.STANDARD) {
+            if (isPlateMachine && weightChanged) {
+                currentSets = WeightCalculator.applyExcelPlateMachineProgression(
+                    sets = currentSets,
+                    editedIndex = setIndex,
+                    fallbackStep = fallbackStep,
+                    setType = set.setType
+                ).toMutableList()
+                if (newReps != oldReps) {
+                    for (i in (setIndex + 1) until currentSets.size) {
+                        val subSet = currentSets[i]
+                        if (!subSet.completed) {
+                            currentSets[i] = subSet.copy(reps = newReps)
+                        }
+                    }
+                }
+            } else if (set.setType == SetType.STANDARD || (weightChanged && set.setType == SetType.PYRAMID_UP)) {
                 for (i in (setIndex + 1) until currentSets.size) {
                     val subSet = currentSets[i]
-                    if (!subSet.completed) {
-                        var subReps = subSet.reps
-                        var subWeight = subSet.weight
+                    if (subSet.completed) continue
+                    var subReps = subSet.reps
+                    var subWeight = subSet.weight
 
-                        if (newReps != oldReps) {
-                            subReps = newReps
-                        }
-                        if (newWeight != oldWeight) {
-                            subWeight = newWeight
-                        }
-                        currentSets[i] = subSet.copy(reps = subReps, weight = subWeight)
+                    if (newReps != oldReps) {
+                        subReps = newReps
                     }
+                    if (weightChanged && !subSet.isManualWeight) {
+                        subWeight = if (set.setType == SetType.STANDARD) {
+                            newWeight
+                        } else {
+                            val rawStep = if (setIndex == 0) fallbackStep else WeightCalculator.roundClean(newWeight - oldWeight)
+                            val candidate = WeightCalculator.roundClean((newWeight + (i - setIndex) * rawStep).coerceAtLeast(0f))
+                            when {
+                                !isLbs && isDumbbell -> WeightCalculator.roundToAvailableWeight(candidate, "Halteres")
+                                !isLbs && isBarbell -> WeightCalculator.snapBarbellWeight(candidate, minWeight = 0f)
+                                else -> candidate
+                            }
+                        }
+                    }
+                    currentSets[i] = subSet.copy(reps = subReps, weight = subWeight)
                 }
             }
 
@@ -433,7 +518,7 @@ internal fun MainViewModel.setSetMetricsImpl(exerciseIndex: Int, setIndex: Int, 
             persistActiveSessionToRoom()
             AudioSynth.playTickSound()
 
-            if (newWeight != oldWeight && !_promptedExercises.value.contains(ex.name) && !_gymConfigs.value.containsKey(ex.name)) {
+            if (weightChanged && !_promptedExercises.value.contains(ex.name) && !_gymConfigs.value.containsKey(ex.name)) {
                 activeGymPrompt.value = Pair(ex.name, newWeight)
             }
         }
@@ -444,7 +529,39 @@ internal fun MainViewModel.updateExerciseSetTypeImpl(exerciseIndex: Int, newType
     val currentExs = activeExercises.value.toMutableList()
     if (exerciseIndex in currentExs.indices) {
         val ex = currentExs[exerciseIndex]
-        val updatedSets = ex.sets.map { it.copy(setType = newType) }
+        var updatedSets = ex.sets.map { it.copy(setType = newType) }
+        if (newType == SetType.PYRAMID_UP && updatedSets.size >= 2) {
+            val appContext = getApplication<Application>()
+            val savedCategory = WeightCalculator.getSavedEquipmentCategory(appContext, ex.name, ex.equipment)
+            val isLbs = WeightCalculator.isLbsMode(appContext, ex.name)
+            val isDumbbell = WeightCalculator.isDumbbellEquipment(savedCategory) ||
+                WeightCalculator.isDumbbellEquipment(ex.equipment)
+            val isBarbell = !isDumbbell &&
+                WeightCalculator.isBarbellOrSmithEquipment(savedCategory) &&
+                !savedCategory.contains("articulad", ignoreCase = true) &&
+                !savedCategory.contains("anilha", ignoreCase = true)
+            val fallbackStep = WeightCalculator.getSavedWeightStep(appContext, ex.name, ex.equipment, updatedSets.first().weight)
+            val progressed = WeightCalculator.applyExcelPlateMachineProgression(
+                sets = updatedSets,
+                editedIndex = 0,
+                fallbackStep = fallbackStep,
+                setType = SetType.PYRAMID_UP
+            ).map { s ->
+                if (s.completed || s.isManualWeight) {
+                    s
+                } else {
+                    val snapped = when {
+                        !isLbs && isDumbbell -> WeightCalculator.roundToAvailableWeight(s.weight, "Halteres")
+                        !isLbs && isBarbell -> WeightCalculator.snapBarbellWeight(s.weight, minWeight = 0f)
+                        else -> s.weight
+                    }
+                    s.copy(weight = snapped)
+                }
+            }
+            updatedSets = progressed.mapIndexed { idx, s ->
+                if (idx == 0 && !ex.sets[0].isManualWeight) s.copy(isManualWeight = false) else s
+            }
+        }
         currentExs[exerciseIndex] = ex.copy(sets = updatedSets)
         activeExercises.value = currentExs
         persistActiveSessionToRoom()
@@ -647,16 +764,20 @@ internal fun MainViewModel.optimizeActiveWorkoutSequenceImpl() {
         val historicalMax = getHistoricalMaxForExercise(ex.name).first
 
         val updatedSets = ex.sets.mapIndexed { setIdx, set ->
-            val originalEx = originalExercises.find { it.exerciseId == ex.exerciseId || it.name.equals(ex.name, ignoreCase = true) }
-            val originalSetWeight = originalEx?.sets?.getOrNull(setIdx)?.weight ?: set.weight
-            val baselineWeight = if (historicalMax > 0f) historicalMax else originalSetWeight
-            val newWeight = if (isConsecutiveSameMuscle) {
-                baselineWeight * 0.9f
+            if (set.completed || set.isManualWeight) {
+                set
             } else {
-                baselineWeight
+                val originalEx = originalExercises.find { it.exerciseId == ex.exerciseId || it.name.equals(ex.name, ignoreCase = true) }
+                val originalSetWeight = originalEx?.sets?.getOrNull(setIdx)?.weight ?: set.weight
+                val baselineWeight = if (historicalMax > 0f) historicalMax else originalSetWeight
+                val newWeight = if (isConsecutiveSameMuscle) {
+                    baselineWeight * 0.9f
+                } else {
+                    baselineWeight
+                }
+                val roundedWeight = WeightCalculator.roundToAvailableWeight(newWeight, ex.equipment)
+                set.copy(weight = roundedWeight)
             }
-            val roundedWeight = (Math.round(newWeight * 10f) / 10f).toFloat()
-            set.copy(weight = roundedWeight)
         }
         ex.copy(sets = updatedSets)
     }

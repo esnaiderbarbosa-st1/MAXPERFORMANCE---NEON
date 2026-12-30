@@ -1,10 +1,13 @@
 package com.example.data.repository
 
+import com.example.data.model.SetType
 import com.example.data.model.WorkoutExercise
 import com.example.data.model.WorkoutHistoryEntry
 import com.example.data.model.WorkoutSet
+import com.example.services.recommendation.engine001.TrainingEngine001
 import com.example.services.recommendation.knowledge.TrainingKnowledgeBase
 import com.example.utils.JsonUtils
+import com.example.utils.WeightCalculator
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,7 +134,7 @@ class LoadProgressionTest {
     }
 
     @Test
-    fun linearProgression_lightDumbbellBelow10Kg_increasesBy1Kg() {
+    fun linearProgression_lightDumbbellBelow10Kg_increasesBy2Kg() {
         val history = listOf(
             buildHistoryEntry(
                 id = "h_db_light",
@@ -155,8 +158,8 @@ class LoadProgressionTest {
         )
 
         assertTrue(suggestion.progressionApplied)
-        assertEquals(9f, suggestion.suggestedWeightKg, 0.01f)
-        assertEquals(1.0f, suggestion.deltaKg, 0.01f)
+        assertEquals(10f, suggestion.suggestedWeightKg, 0.01f)
+        assertEquals(2.0f, suggestion.deltaKg, 0.01f)
     }
 
     @Test
@@ -371,5 +374,148 @@ class LoadProgressionTest {
         assertEquals(2.0f, TrainingKnowledgeBase.ProgressionStrategies.maxConservativeIncrementKg("Halteres"), 0.01f)
         assertEquals(2.5f, TrainingKnowledgeBase.ProgressionStrategies.maxConservativeIncrementKg("Barra"), 0.01f)
         assertEquals(5.0f, TrainingKnowledgeBase.ProgressionStrategies.maxConservativeIncrementKg("Máquina"), 0.01f)
+    }
+
+    @Test
+    fun formatStepNumber_stripsTrailingZeroAndPreservesRealDecimals() {
+        assertEquals("105", WeightCalculator.formatStepNumber(105.0f))
+        assertEquals("115", WeightCalculator.formatStepNumber(115.0f))
+        assertEquals("120", WeightCalculator.formatStepNumber(120.0f))
+        assertEquals("105", WeightCalculator.formatStepNumber(105.00001f))
+        assertEquals("28,5", WeightCalculator.formatStepNumber(28.5f))
+        assertEquals("32,5", WeightCalculator.formatStepNumber(32.5f))
+        assertEquals("2,25", WeightCalculator.formatStepNumber(2.25f))
+        assertEquals("0", WeightCalculator.formatStepNumber(0.0f))
+    }
+
+    @Test
+    fun dumbbellAndBarbellStepLocks_preventInvalidIncrements() {
+        // Halteres: incremento mínimo de 2 kg, sem decimais inválidos
+        assertEquals(30f, WeightCalculator.stepWeightForEquipment(28f, true, "Halteres", "Supino com Halteres"), 0.01f)
+        assertEquals(10f, WeightCalculator.stepWeightForEquipment(8f, true, "Halteres", "Elevação Lateral com Halteres"), 0.01f)
+        assertEquals(6f, WeightCalculator.stepWeightForEquipment(8f, false, "Halteres", "Elevação Lateral com Halteres"), 0.01f)
+        assertEquals(28f, WeightCalculator.roundToAvailableWeight(28.4f, "Halteres"), 0.01f)
+        assertEquals(28f, WeightCalculator.roundToAvailableWeight(28.5f, "Halteres"), 0.01f)
+        assertEquals(30f, WeightCalculator.roundToAvailableWeight(29.0f, "Halteres"), 0.01f)
+
+        // Barras: incremento mínimo de 2,5 kg e múltiplos exatos de 2,5 kg
+        assertEquals(27.5f, WeightCalculator.stepWeightForEquipment(25f, true, "Barra", "Supino Reto com Barra"), 0.01f)
+        assertEquals(30f, WeightCalculator.snapBarbellWeight(29f), 0.01f)
+        assertEquals(25f, WeightCalculator.snapBarbellWeight(25.2f), 0.01f)
+    }
+
+    @Test
+    fun excelPlateMachineProgression_arithmeticFillBlocksNegativeAndProtectsSets() {
+        // Caso 1: S1=40, S2=50 -> step=+10 -> S3=60, S4=70
+        val initial = listOf(
+            WorkoutSet(id = "s1", index = 1, reps = 10, weight = 40f, completed = false),
+            WorkoutSet(id = "s2", index = 2, reps = 10, weight = 50f, completed = false),
+            WorkoutSet(id = "s3", index = 3, reps = 10, weight = 40f, completed = false),
+            WorkoutSet(id = "s4", index = 4, reps = 10, weight = 40f, completed = false)
+        )
+        val filled = WeightCalculator.applyExcelPlateMachineProgression(
+            sets = initial,
+            editedIndex = 1,
+            fallbackStep = 5f,
+            setType = SetType.PYRAMID_UP
+        )
+        assertEquals(40f, filled[0].weight, 0.01f)
+        assertEquals(50f, filled[1].weight, 0.01f)
+        assertTrue(filled[1].isManualWeight)
+        assertEquals(60f, filled[2].weight, 0.01f)
+        assertEquals(70f, filled[3].weight, 0.01f)
+
+        // Caso 2: step negativo (S1=50, S2=45) -> bloqueado, S3+ inalteradas
+        val negativeInput = listOf(
+            WorkoutSet(id = "s1", index = 1, reps = 10, weight = 50f, completed = false),
+            WorkoutSet(id = "s2", index = 2, reps = 10, weight = 45f, completed = false),
+            WorkoutSet(id = "s3", index = 3, reps = 10, weight = 60f, completed = false),
+            WorkoutSet(id = "s4", index = 4, reps = 10, weight = 70f, completed = false)
+        )
+        val blocked = WeightCalculator.applyExcelPlateMachineProgression(
+            sets = negativeInput,
+            editedIndex = 1,
+            fallbackStep = 5f,
+            setType = SetType.PYRAMID_UP
+        )
+        assertEquals(60f, blocked[2].weight, 0.01f)
+        assertEquals(70f, blocked[3].weight, 0.01f)
+
+        // Caso 3: séries concluídas (OK) e editadas manualmente nunca são sobrescritas
+        val protectedInput = listOf(
+            WorkoutSet(id = "s1", index = 1, reps = 10, weight = 40f, completed = false),
+            WorkoutSet(id = "s2", index = 2, reps = 10, weight = 50f, completed = false),
+            WorkoutSet(id = "s3", index = 3, reps = 10, weight = 55f, completed = true),
+            WorkoutSet(id = "s4", index = 4, reps = 10, weight = 80f, completed = false, isManualWeight = true),
+            WorkoutSet(id = "s5", index = 5, reps = 10, weight = 40f, completed = false)
+        )
+        val protectedResult = WeightCalculator.applyExcelPlateMachineProgression(
+            sets = protectedInput,
+            editedIndex = 1,
+            fallbackStep = 5f,
+            setType = SetType.PYRAMID_UP
+        )
+        assertEquals(55f, protectedResult[2].weight, 0.01f)
+        assertEquals(80f, protectedResult[3].weight, 0.01f)
+        assertEquals(80f, protectedResult[4].weight, 0.01f) // 40 + 4 * 10
+
+        // Caso 4: apenas S1 preenchida em pirâmide usa fallbackStep
+        val onlyS1 = listOf(
+            WorkoutSet(id = "s1", index = 1, reps = 10, weight = 30f, completed = false),
+            WorkoutSet(id = "s2", index = 2, reps = 10, weight = 20f, completed = false),
+            WorkoutSet(id = "s3", index = 3, reps = 10, weight = 20f, completed = false)
+        )
+        val fallbackResult = WeightCalculator.applyExcelPlateMachineProgression(
+            sets = onlyS1,
+            editedIndex = 0,
+            fallbackStep = 5f,
+            setType = SetType.PYRAMID_UP
+        )
+        assertEquals(30f, fallbackResult[0].weight, 0.01f)
+        assertEquals(35f, fallbackResult[1].weight, 0.01f)
+        assertEquals(40f, fallbackResult[2].weight, 0.01f)
+    }
+
+    @Test
+    fun trainingEngine001_preservesManualWeightAndSnapsBarbellTo2_5Kg() {
+        val exercises = listOf(
+            WorkoutExercise(
+                id = "ex1",
+                exerciseId = "agachamento",
+                name = "Agachamento Livre com Barra",
+                category = "Pernas",
+                equipment = "Barra",
+                exerciseType = "Composto",
+                sets = listOf(WorkoutSet(id = "s1", index = 1, reps = 8, weight = 100f))
+            ),
+            WorkoutExercise(
+                id = "ex2",
+                exerciseId = "supino",
+                name = "Supino Reto com Barra",
+                category = "Peito",
+                equipment = "Barra",
+                exerciseType = "Composto",
+                sets = listOf(
+                    WorkoutSet(id = "s2", index = 1, reps = 10, weight = 60f, isManualWeight = false),
+                    WorkoutSet(id = "s3", index = 2, reps = 10, weight = 70f, isManualWeight = true)
+                )
+            )
+        )
+
+        val result = TrainingEngine001.calculateLoadsForSession(exercises, context = null)
+        val autoSet = result[1].sets[0]
+        val manualSet = result[1].sets[1]
+        assertEquals(70f, manualSet.weight, 0.01f)
+        assertEquals("Barbell fatigue load must stay multiple of 2.5kg", 0.0, (autoSet.weight.toDouble() * 10.0) % 25.0, 0.01)
+    }
+
+    @Test
+    fun workoutSet_moshiLegacyJsonWithoutIsManualWeight_defaultsToFalse() {
+        val legacyJson = """
+            [{"id":"e1","exerciseId":"supino","name":"Supino Reto","category":"Peito","equipment":"Barra","sets":[{"id":"s1","index":1,"reps":10,"weight":60.0,"completed":false,"rpe":""}]}]
+        """.trimIndent()
+        val parsed = JsonUtils.parseWorkoutExercises(legacyJson)
+        assertEquals(1, parsed.size)
+        assertFalse(parsed[0].sets[0].isManualWeight)
     }
 }

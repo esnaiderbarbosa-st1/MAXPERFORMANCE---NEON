@@ -856,7 +856,7 @@ internal fun PlayerAdjustmentsBottomSheetDialog(
                                             Spacer(modifier = Modifier.height(2.dp))
                                             val firstSet = ex.sets.firstOrNull()
                                             val repsText = if (firstSet != null) "${firstSet.reps} reps" else "10 reps"
-                                            val weightText = if (firstSet != null) (if (firstSet.weight % 1f == 0f) "${firstSet.weight.toInt()} kg" else "${firstSet.weight} kg") else "0 kg"
+                                            val weightText = if (firstSet != null) "${com.example.utils.WeightCalculator.formatStepNumber(firstSet.weight)} kg" else "0 kg"
                                             val metaStr = "${ex.sets.size} séries • $repsText • $weightText"
                                             Row(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1651,7 +1651,7 @@ internal fun BoxScope.PlayerRpePromptOverlay(
         modifier = Modifier.align(Alignment.BottomCenter).zIndex(100f)
     ) {
         activeRpePrompt?.let { rpePrompt ->
-            val formattedWeight = if (rpePrompt.weight % 1 == 0f) "${rpePrompt.weight.toInt()}" else "${rpePrompt.weight}"
+            val formattedWeight = com.example.utils.WeightCalculator.formatStepNumber(rpePrompt.weight)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()

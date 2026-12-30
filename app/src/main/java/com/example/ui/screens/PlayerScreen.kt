@@ -1274,11 +1274,12 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                                             )
                                         }
 
-                                        Box(
+                                        BoxWithConstraints(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .padding(horizontal = 2.dp)
+                                                .fillMaxWidth()
                                                 .height(38.dp)
+                                                .padding(horizontal = 2.dp)
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(if (isActive) Color(0xFF00B0FF).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
                                                 .clickable {
@@ -1289,44 +1290,67 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
+                                            val isBwZero = displayWeightMain == "Peso Corporal"
+                                            val isLbs = displayWeightUnit.startsWith("(")
+                                            val currentDensity = LocalDensity.current
+                                            val showWeightUnit = displayWeightUnit.isNotEmpty() &&
+                                                (isLbs || displayWeightMain.length <= 5)
+                                            val baseWeightSp = when {
+                                                isBwZero -> 11f
+                                                isLbs -> 15.5f
+                                                displayWeightMain.length <= 2 -> 19.5f
+                                                displayWeightMain.length == 3 -> if (maxWidth < 72.dp) 16.5f else 18.5f
+                                                displayWeightMain.length == 4 -> if (maxWidth < 78.dp) 14.5f else 16.5f
+                                                else -> if (maxWidth < 84.dp) 13.5f else 15f
+                                            }
+                                            val fontScaleCompensation = if (!isBwZero && currentDensity.fontScale > 1.05f) {
+                                                (1.05f / currentDensity.fontScale).coerceAtLeast(0.68f)
+                                            } else {
+                                                1f
+                                            }
+                                            var autoShrinkFactor by remember(displayWeightMain, displayWeightUnit, maxWidth, currentDensity.fontScale) {
+                                                mutableFloatStateOf(1f)
+                                            }
+                                            val effectiveWeightSize = (baseWeightSp * fontScaleCompensation * autoShrinkFactor).coerceAtLeast(10f).sp
+                                            val effectiveUnitSize = ((if (isLbs) 9.5f else 10.5f) * fontScaleCompensation * autoShrinkFactor).coerceAtLeast(8f).sp
+
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 2.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 3.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.Center
                                             ) {
-                                                val isBwZero = displayWeightMain == "Peso Corporal"
-                                                val isLbs = displayWeightUnit.startsWith("(")
-                                                val weightFontSize = when {
-                                                    isBwZero -> 11.sp
-                                                    isLbs -> 16.sp
-                                                    displayWeightMain.length <= 3 -> 19.5.sp
-                                                    displayWeightMain.length == 4 -> 17.sp
-                                                    else -> 15.sp
-                                                }
                                                 Text(
                                                     text = displayWeightMain,
                                                     color = if (isBwZero) Color(0xFF29B6F6) else Color.White,
-                                                    fontSize = weightFontSize,
+                                                    fontSize = effectiveWeightSize,
                                                     lineHeight = if (isBwZero) 11.5.sp else TextUnit.Unspecified,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     textAlign = TextAlign.Center,
                                                     style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                                                     maxLines = if (isBwZero) 2 else 1,
                                                     softWrap = isBwZero,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    onTextLayout = { layoutResult ->
+                                                        if (!isBwZero && layoutResult.hasVisualOverflow && autoShrinkFactor > 0.62f) {
+                                                            autoShrinkFactor = (autoShrinkFactor * 0.88f).coerceAtLeast(0.62f)
+                                                        }
+                                                    }
                                                 )
-                                                val showWeightUnit = displayWeightUnit.isNotEmpty() &&
-                                                    (isLbs || displayWeightMain.length < 4)
                                                 if (showWeightUnit) {
                                                     Spacer(modifier = Modifier.width(2.dp))
                                                     Text(
                                                         text = displayWeightUnit,
                                                         color = Color(0xFF38BDF8),
-                                                        fontSize = if (isLbs) 10.sp else 11.sp,
+                                                        fontSize = effectiveUnitSize,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
                                                         softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        onTextLayout = { layoutResult ->
+                                                            if (layoutResult.hasVisualOverflow && autoShrinkFactor > 0.62f) {
+                                                                autoShrinkFactor = (autoShrinkFactor * 0.88f).coerceAtLeast(0.62f)
+                                                            }
+                                                        }
                                                     )
                                                 }
                                             }
@@ -1748,15 +1772,25 @@ private fun PlayerScreenContent(viewModel: MainViewModel, gymFontScale: Float) {
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Spacer(modifier = Modifier.height(4.dp))
+                                            val lastText = if (lastCompletedSet != null) {
+                                                "${WeightCalculator.formatStepNumber(lastCompletedSet.weight)} kg x ${lastCompletedSet.reps}"
+                                            } else {
+                                                "--"
+                                            }
+                                            var lastCardScale by remember(lastText) { mutableFloatStateOf(1f) }
                                             Text(
-                                                text = if (lastCompletedSet != null) "${lastCompletedSet.weight.toInt()} kg x ${lastCompletedSet.reps}" else "--",
+                                                text = lastText,
                                                 color = Color.White,
-                                                fontSize = 14.5.sp,
+                                                fontSize = (14.5f * lastCardScale).coerceAtLeast(10f).sp,
                                                 lineHeight = 18.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
+                                                onTextLayout = { layoutResult ->
+                                                    if (layoutResult.hasVisualOverflow && lastCardScale > 0.7f) {
+                                                        lastCardScale = (lastCardScale * 0.9f).coerceAtLeast(0.7f)
+                                                    }
+                                                }
                                             )
                                         }
                                     }

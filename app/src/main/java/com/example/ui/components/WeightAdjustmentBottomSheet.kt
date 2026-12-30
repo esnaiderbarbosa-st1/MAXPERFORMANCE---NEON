@@ -273,7 +273,7 @@ fun WeightAdjustmentBottomSheet(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "${if (currentTotal % 1.0 == 0.0) currentTotal.toInt().toString() else String.format(Locale.US, "%.1f", currentTotal)} kg",
+                                text = "${com.example.utils.WeightCalculator.formatStepNumber(currentTotal.toFloat())} kg",
                                 color = Color.White,
                                 fontSize = 32.sp,
                                 fontWeight = FontWeight.Black
@@ -281,15 +281,15 @@ fun WeightAdjustmentBottomSheet(
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = if (isBarbell) {
-                                    "${if (currentPerSide % 1.0 == 0.0) currentPerSide.toInt().toString() else String.format(Locale.US, "%.1f", currentPerSide)} kg por lado (+ ${barWeight.toInt()}kg barra)"
+                                    "${com.example.utils.WeightCalculator.formatStepNumber(currentPerSide.toFloat())} kg por lado (+ ${com.example.utils.WeightCalculator.formatStepNumber(barWeight.toFloat())}kg barra)"
                                 } else if (isPlateLoadedMachine) {
                                     val platesText = if (isTotalPlateMode) {
                                         val totalPlatesKg = currentPlates.sum()
-                                        "${if (totalPlatesKg % 1.0 == 0.0) totalPlatesKg.toInt().toString() else String.format(Locale.US, "%.1f", totalPlatesKg)} kg em anilhas (Total)"
+                                        "${com.example.utils.WeightCalculator.formatStepNumber(totalPlatesKg.toFloat())} kg em anilhas (Total)"
                                     } else {
-                                        "${if (currentPerSide % 1.0 == 0.0) currentPerSide.toInt().toString() else String.format(Locale.US, "%.1f", currentPerSide)} kg por lado"
+                                        "${com.example.utils.WeightCalculator.formatStepNumber(currentPerSide.toFloat())} kg por lado"
                                     }
-                                    if (barWeight > 0.0) "$platesText (+ ${barWeight.toInt()}kg base)" else "$platesText (base 0 kg)"
+                                    if (barWeight > 0.0) "$platesText (+ ${com.example.utils.WeightCalculator.formatStepNumber(barWeight.toFloat())}kg base)" else "$platesText (base 0 kg)"
                                 } else if (isDumbbell) {
                                     "Carga por halter (1 em cada mão)"
                                 } else if (isMachine) {
@@ -374,7 +374,7 @@ fun WeightAdjustmentBottomSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("Peso sugerido", color = TextSecondary, fontSize = 13.sp)
-                            Text("${if (targetWeight % 1.0 == 0.0) targetWeight.toInt().toString() else String.format(Locale.US, "%.1f", targetWeight)} kg", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("${com.example.utils.WeightCalculator.formatStepNumber(targetWeight.toFloat())} kg", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                         
                         if (isBarbell) {
@@ -497,7 +497,7 @@ fun WeightAdjustmentBottomSheet(
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        "O peso alvo ${if (targetWeight % 1.0 == 0.0) targetWeight.toInt().toString() else String.format(Locale.US, "%.1f", targetWeight)} kg não pode ser atingido exatamente. O peso mais próximo possível é ${if (currentTotal % 1.0 == 0.0) currentTotal.toInt().toString() else String.format(Locale.US, "%.1f", currentTotal)} kg.",
+                                        "O peso alvo ${com.example.utils.WeightCalculator.formatStepNumber(targetWeight.toFloat())} kg não pode ser atingido exatamente. O peso mais próximo possível é ${com.example.utils.WeightCalculator.formatStepNumber(currentTotal.toFloat())} kg.",
                                         color = TextSecondary,
                                         fontSize = 12.sp,
                                         lineHeight = 16.sp

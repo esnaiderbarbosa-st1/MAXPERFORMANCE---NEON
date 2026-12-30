@@ -2,7 +2,9 @@ package com.example.utils
 
 import android.content.Context
 import com.example.data.model.GymProfile
+import com.example.data.model.SetType
 import com.example.data.model.UserProfileData
+import com.example.data.model.WorkoutSet
 import com.example.data.model.resolveWeightKg
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -187,7 +189,7 @@ object WeightCalculator {
         val catLower = category.lowercase(Locale.ROOT)
         return when {
             catLower.contains("peso corporal") -> 2.0f
-            catLower.contains("halter") -> if (currentWeight >= 10f) 2.0f else 1.0f
+            catLower.contains("halter") || catLower.contains("dumbbell") -> 2.0f
             catLower.contains("leg press") && catLower.contains("anilha") -> 10.0f
             catLower.contains("leg press") && (catLower.contains("cabo") || catLower.contains("pilha")) -> 5.0f
             catLower.contains("articulad") || catLower.contains("anilha") -> 5.0f
@@ -195,6 +197,110 @@ object WeightCalculator {
             catLower.contains("barra") || catLower.contains("smith") -> 2.5f
             else -> 2.5f
         }
+    }
+
+    fun roundClean(value: Float): Float {
+        if (value.isNaN() || value.isInfinite()) return 0f
+        return (round(value.toDouble() * 100.0) / 100.0).toFloat()
+    }
+
+    fun isDumbbellEquipment(label: String?): Boolean {
+        val lower = (label ?: "").lowercase(Locale.ROOT)
+        return lower.contains("halter") || lower.contains("dumbbell")
+    }
+
+    fun isBarbellOrSmithEquipment(label: String?): Boolean {
+        val lower = (label ?: "").lowercase(Locale.ROOT)
+        return lower.contains("barra") || lower.contains("smith") || lower.contains("barbell")
+    }
+
+    fun isPlateOrStackMachine(
+        exerciseName: String,
+        equipment: String? = null,
+        savedCategory: String? = null
+    ): Boolean {
+        val combined = listOfNotNull(savedCategory, equipment, inferEquipment(exerciseName, equipment))
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+        if (isDumbbellEquipment(savedCategory ?: equipment)) return false
+        if (isBarbellOrSmithEquipment(savedCategory) && !combined.contains("articulad") && !combined.contains("anilha")) return false
+        if (combined.contains("peso corporal") || combined.contains("bodyweight")) return false
+        return combined.contains("polia") ||
+            combined.contains("cabo") ||
+            combined.contains("cable") ||
+            combined.contains("placa") ||
+            combined.contains("torre") ||
+            combined.contains("tijolinho") ||
+            combined.contains("pilha") ||
+            combined.contains("máquina") ||
+            combined.contains("maquina") ||
+            combined.contains("machine") ||
+            combined.contains("articulad") ||
+            combined.contains("anilha") ||
+            combined.contains("leg press") ||
+            combined.contains("hack")
+    }
+
+    fun snapBarbellWeight(weight: Float, minWeight: Float = 0f): Float {
+        if (weight <= 0f) return minWeight
+        val snapped = round(weight.toDouble() / 2.5) * 2.5
+        return roundClean(snapped.toFloat()).coerceAtLeast(minWeight)
+    }
+
+    /**
+     * Lógica estilo Excel para máquinas de placas / polias:
+     * - Quando S1 e S2 são preenchidos manualmente: step = S2 - S1 e preenche S3+ em PA.
+     * - Bloqueia step negativo (step < 0 não sobrescreve S3+).
+     * - Nunca sobrescreve séries concluídas (completed) ou editadas manualmente (isManualWeight).
+     * - Quando apenas S1 está preenchido: aplica fallbackStep em PYRAMID_UP ou replica S1 em STANDARD.
+     */
+    fun applyExcelPlateMachineProgression(
+        sets: List<WorkoutSet>,
+        editedIndex: Int,
+        fallbackStep: Float,
+        setType: SetType
+    ): List<WorkoutSet> {
+        if (editedIndex !in sets.indices) return sets
+        val result = sets.toMutableList()
+        result[editedIndex] = result[editedIndex].copy(
+            weight = roundClean(result[editedIndex].weight.coerceAtLeast(0f)),
+            isManualWeight = true
+        )
+
+        if (editedIndex >= 2) {
+            return result
+        }
+
+        val hasTwoValues = result.size >= 2 && (editedIndex == 1 || result[1].isManualWeight)
+        if (hasTwoValues) {
+            val s1 = result[0].weight
+            val s2 = result[1].weight
+            val step = roundClean(s2 - s1)
+            if (step < 0f) {
+                return result
+            }
+            for (i in 2 until result.size) {
+                val target = result[i]
+                if (target.completed || target.isManualWeight) continue
+                result[i] = target.copy(weight = roundClean((s1 + i * step).coerceAtLeast(0f)))
+            }
+            return result
+        }
+
+        // Apenas S1 foi preenchido (S2 ainda não foi definido manualmente)
+        val s1 = result[0].weight
+        val safeFallback = roundClean(fallbackStep.coerceAtLeast(0f))
+        for (i in 1 until result.size) {
+            val target = result[i]
+            if (target.completed || target.isManualWeight) continue
+            val nextWeight = when (setType) {
+                SetType.PYRAMID_UP -> roundClean((s1 + i * safeFallback).coerceAtLeast(0f))
+                SetType.STANDARD -> roundClean(s1.coerceAtLeast(0f))
+                else -> continue
+            }
+            result[i] = target.copy(weight = nextWeight)
+        }
+        return result
     }
 
     /**
@@ -380,11 +486,7 @@ object WeightCalculator {
 
         if (cachedStep != null && cachedStep > 0f) {
             val cat = categoryCache[key] ?: inferDetailedEquipmentCategory(exerciseName, fallbackEquipment)
-            // Se for Halteres sem incremento customizado explícito, respeita 1kg (<10kg) e 2kg (>=10kg)
-            if (!isExplicit && cat.contains("Halter", ignoreCase = true)) {
-                return if (currentWeight >= 10f) 2.0f else 1.0f
-            }
-            return cachedStep
+            return enforceCategoryStepFloor(cachedStep, cat, isExplicit)
         }
 
         if (context != null && key.isNotEmpty()) {
@@ -395,10 +497,7 @@ object WeightCalculator {
                 stepCache[key] = savedStep
                 explicitCustomStepCache[key] = savedCustomFlag
                 val cat = getSavedEquipmentCategory(context, exerciseName, fallbackEquipment)
-                if (!savedCustomFlag && cat.contains("Halter", ignoreCase = true)) {
-                    return if (currentWeight >= 10f) 2.0f else 1.0f
-                }
-                return savedStep
+                return enforceCategoryStepFloor(savedStep, cat, savedCustomFlag)
             }
             // Compatibilidade com chave legada "weight_<exerciseName>"
             val legacyStr = prefs.getString("weight_${exerciseName.trim()}", null)
@@ -407,12 +506,25 @@ object WeightCalculator {
             if (legacyStr != null && legacyStr > 0f) {
                 stepCache[key] = legacyStr
                 explicitCustomStepCache[key] = true
-                return legacyStr
+                val cat = getSavedEquipmentCategory(context, exerciseName, fallbackEquipment)
+                return enforceCategoryStepFloor(legacyStr, cat, true)
             }
         }
 
         val category = getSavedEquipmentCategory(context, exerciseName, fallbackEquipment)
         return defaultStepForCategory(category, currentWeight)
+    }
+
+    private fun enforceCategoryStepFloor(step: Float, category: String, isExplicit: Boolean): Float {
+        return when {
+            isDumbbellEquipment(category) -> roundClean(step.coerceAtLeast(2.0f))
+            isBarbellOrSmithEquipment(category) && !category.contains("articulad", ignoreCase = true) && !category.contains("anilha", ignoreCase = true) -> {
+                val floored = step.coerceAtLeast(2.5f)
+                roundClean((round(floored.toDouble() / 2.5) * 2.5).toFloat()).coerceAtLeast(2.5f)
+            }
+            !isExplicit && step <= 0f -> defaultStepForCategory(category)
+            else -> roundClean(step)
+        }
     }
 
     fun saveExerciseEquipmentConfig(
@@ -433,7 +545,7 @@ object WeightCalculator {
         val effectiveStepKg = if (useLbs) {
             (validStepLbs * LBS_TO_KG).coerceIn(0.25f, 50f)
         } else {
-            stepKg.coerceIn(0.25f, 50f)
+            enforceCategoryStepFloor(stepKg.coerceIn(0.25f, 50f), canonicalCat, isCustomStep)
         }
         val validTare = tareWeightKg.coerceIn(0f, 100f)
 
@@ -462,12 +574,12 @@ object WeightCalculator {
     }
 
     fun formatStepNumber(stepKg: Float): String {
+        val clean = round(stepKg.toDouble() * 100.0) / 100.0
         val ptBr = Locale("pt", "BR")
-        return when {
-            kotlin.math.abs(stepKg - round(stepKg)) < 0.01f -> "${round(stepKg).toInt()}"
-            kotlin.math.abs(stepKg * 10f - round(stepKg * 10f)) < 0.05f -> String.format(ptBr, "%.1f", stepKg)
-            else -> String.format(ptBr, "%.1f", stepKg)
+        if (kotlin.math.abs(clean - round(clean)) < 0.005) {
+            return "${round(clean).toInt()}"
         }
+        return String.format(ptBr, "%.2f", clean).trimEnd('0').trimEnd(',')
     }
 
     fun formatStepPillText(stepKg: Float): String {
@@ -607,7 +719,7 @@ object WeightCalculator {
         val useLbs = isLbsMode(context, exerciseName)
         if (useLbs && weightKg > 0f) {
             val lbsInt = round(weightKg / LBS_TO_KG).toInt()
-            val kgStr = String.format(ptBr, "%.1f", weightKg)
+            val kgStr = formatStepNumber(weightKg)
             return "$kgStr kg" to "($lbsInt lbs)"
         }
         val tareOnly = isTareOnlyMode(context, exerciseName)
@@ -643,7 +755,7 @@ object WeightCalculator {
         if (isLbsMode(context, exerciseName)) {
             val stepLbs = getSavedStepLbs(context, exerciseName)
             val stepKg = stepLbs * LBS_TO_KG
-            return "$cat • Torre em Libras (+${formatStepNumber(stepLbs)} lbs ≈ +${String.format(ptBr, "%.1f", stepKg)} kg)"
+            return "$cat • Torre em Libras (+${formatStepNumber(stepLbs)} lbs ≈ +${formatStepNumber(stepKg)} kg)"
         }
         val tareKg = getSavedTareWeightKg(context, exerciseName)
         val tareOnly = isTareOnlyMode(context, exerciseName)
@@ -825,42 +937,37 @@ object WeightCalculator {
 
         return when {
             eq.contains("halter") || eq.contains("dumbbell") -> {
-                val rawInt = kotlin.math.round(weight).toInt()
-                if (rawInt <= 10) {
-                    rawInt.coerceAtLeast(1).toFloat()
-                } else {
-                    val even = if (rawInt % 2 != 0) rawInt + 1 else rawInt
-                    even.coerceAtLeast(12).toFloat()
-                }
+                val rawInt = kotlin.math.round(weight.toDouble()).toInt()
+                val even = if (rawInt % 2 != 0) rawInt + 1 else rawInt
+                even.coerceAtLeast(2).toFloat()
             }
             eq.contains("polia") || eq.contains("cabo") || eq.contains("cable") || eq.contains("placa") -> {
                 // Preserva cargas inteiras vindas de pilhas em libras (ex: 61 kg = 135 lbs) se já forem inteiras
                 if (kotlin.math.abs(weight - round(weight)) < 0.05f && round(weight).toInt() % 5 != 0) {
-                    return round(weight)
+                    return roundClean(round(weight))
                 }
-                val rounded = kotlin.math.round(weight / 5.0f) * 5.0f
-                rounded.coerceAtLeast(5.0f)
+                val rounded = kotlin.math.round(weight.toDouble() / 5.0) * 5.0
+                roundClean(rounded.toFloat()).coerceAtLeast(5.0f)
             }
             eq.contains("barra") || eq.contains("smith") || eq.contains("barbell") -> {
-                val rounded = round(weight / 2.5f) * 2.5f
-                rounded.coerceAtLeast(10.0f)
+                snapBarbellWeight(weight, minWeight = 10.0f)
             }
             eq.contains("máquina") || eq.contains("maquina") || eq.contains("machine") ||
                 eq.contains("leg press") || eq.contains("hack") -> {
                 // Se o peso já for um inteiro exato consolidado (ex: 61 kg na Cadeira Extensora), preserva sem forçar múltiplo de 2.5
                 if (kotlin.math.abs(weight - round(weight)) < 0.05f && (round(weight).toInt() * 10) % 25 != 0) {
-                    return round(weight)
+                    return roundClean(round(weight))
                 }
-                val rounded = round(weight / 2.5f) * 2.5f
-                rounded.coerceAtLeast(2.5f)
+                val rounded = round(weight.toDouble() / 2.5) * 2.5
+                roundClean(rounded.toFloat()).coerceAtLeast(2.5f)
             }
             eq.contains("peso corporal") || eq.contains("bodyweight") -> {
-                val rounded = round(weight * 2f) / 2f
-                rounded.coerceAtLeast(0f)
+                val rounded = round(weight.toDouble() * 2.0) / 2.0
+                roundClean(rounded.toFloat()).coerceAtLeast(0f)
             }
             else -> {
-                val rounded = round(weight / 2.5f) * 2.5f
-                rounded.coerceAtLeast(0f)
+                val rounded = round(weight.toDouble() / 2.5) * 2.5
+                roundClean(rounded.toFloat()).coerceAtLeast(0f)
             }
         }
     }
@@ -879,32 +986,47 @@ object WeightCalculator {
         val key = normalizeKey(exerciseName)
         val hasCustom = hasExplicitCustomStep(context, exerciseName)
         val savedCat = getSavedEquipmentCategory(context, exerciseName, equipment)
+        val eq = (equipment + " " + savedCat + " " + inferEquipment(exerciseName, equipment)).lowercase(Locale.ROOT)
+        val isLbs = isLbsMode(context, exerciseName)
+
+        // Trava estrita para Halteres (kg): incremento mínimo de 2 kg, sem decimais inválidos
+        if (!isLbs && isDumbbellEquipment(eq)) {
+            val step = if (hasCustom) {
+                getSavedWeightStep(context, exerciseName, equipment, currentWeight).coerceAtLeast(2.0f)
+            } else {
+                2.0f
+            }
+            val currentInt = kotlin.math.round(currentWeight.toDouble()).toInt().coerceAtLeast(0)
+            val stepInt = kotlin.math.round(step.toDouble()).toInt().coerceAtLeast(2)
+            val effectiveStep = if (stepInt % 2 != 0) stepInt + 1 else stepInt
+            val evenBase = if (currentInt % 2 != 0) {
+                if (increase) currentInt - 1 else currentInt + 1
+            } else {
+                currentInt
+            }
+            return if (increase) {
+                (evenBase + effectiveStep).toFloat()
+            } else {
+                (evenBase - effectiveStep).coerceAtLeast(2).toFloat()
+            }
+        }
+
+        // Trava estrita para Barras / Smith (kg): incremento mínimo de 2,5 kg e múltiplos exatos de 2,5 kg
+        if (!isLbs && isBarbellOrSmithEquipment(savedCat) && !savedCat.contains("articulad", ignoreCase = true) && !savedCat.contains("anilha", ignoreCase = true)) {
+            val rawStep = if (hasCustom) {
+                getSavedWeightStep(context, exerciseName, equipment, currentWeight).coerceAtLeast(2.5f)
+            } else {
+                2.5f
+            }
+            val step = roundClean((round(rawStep.toDouble() / 2.5) * 2.5).toFloat()).coerceAtLeast(2.5f)
+            val rawNext = if (increase) currentWeight + step else (currentWeight - step).coerceAtLeast(0f)
+            return snapBarbellWeight(rawNext, minWeight = 0f)
+        }
 
         if (hasCustom) {
             val customStep = getSavedWeightStep(context, exerciseName, equipment, currentWeight)
             val rawNext = if (increase) currentWeight + customStep else (currentWeight - customStep).coerceAtLeast(0f)
-            return (round(rawNext * 10f) / 10f).coerceAtLeast(0f)
-        }
-
-        val eq = (equipment + " " + savedCat + " " + inferEquipment(exerciseName, equipment)).lowercase()
-
-        if (eq.contains("halter") || eq.contains("dumbbell")) {
-            val currentInt = kotlin.math.round(currentWeight).toInt().coerceAtLeast(1)
-            return if (increase) {
-                if (currentInt < 10) {
-                    (currentInt + 1).toFloat()
-                } else {
-                    val evenBase = if (currentInt % 2 != 0) currentInt - 1 else currentInt
-                    (evenBase + 2).toFloat()
-                }
-            } else {
-                if (currentInt <= 10) {
-                    (currentInt - 1).coerceAtLeast(1).toFloat()
-                } else {
-                    val nextDown = if (currentInt % 2 != 0) currentInt - 1 else currentInt - 2
-                    nextDown.coerceAtLeast(10).toFloat()
-                }
-            }
+            return roundClean(rawNext).coerceAtLeast(0f)
         }
 
         val step = getSavedWeightStep(context, exerciseName, equipment, currentWeight)
@@ -913,7 +1035,7 @@ object WeightCalculator {
         } else {
             (currentWeight - step).coerceAtLeast(0f)
         }
-        return (round(rawNext * 10f) / 10f).coerceAtLeast(0f)
+        return roundClean(rawNext).coerceAtLeast(0f)
     }
 
     fun calculateBiometricStartingWeight(

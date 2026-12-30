@@ -302,9 +302,17 @@ object TrainingEngine001 {
                     exercise.equipment
                 )
 
+                val isLbs = com.example.utils.WeightCalculator.isLbsMode(context, exercise.name)
+                val isDumbbell = com.example.utils.WeightCalculator.isDumbbellEquipment(savedCat) ||
+                    com.example.utils.WeightCalculator.isDumbbellEquipment(exercise.equipment)
+                val isBarbell = !isDumbbell &&
+                    com.example.utils.WeightCalculator.isBarbellOrSmithEquipment(savedCat) &&
+                    !savedCat.contains("articulad", ignoreCase = true) &&
+                    !savedCat.contains("anilha", ignoreCase = true)
+
                 val updatedSets = exercise.sets.map { set ->
-                    if (set.completed) {
-                        // Preserve already completed sets intact
+                    if (set.completed || set.isManualWeight) {
+                        // Preserve already completed or manually edited sets intact
                         set
                     } else {
                         val base = set.baseWeight ?: set.weight
@@ -315,17 +323,25 @@ object TrainingEngine001 {
                                 exerciseName = exercise.name,
                                 fallbackEquipment = exercise.equipment,
                                 currentWeight = base
-                            ).coerceAtLeast(0.5f)
+                            ).let { rawStep ->
+                                when {
+                                    !isLbs && isDumbbell -> rawStep.coerceAtLeast(2.0f)
+                                    !isLbs && isBarbell -> rawStep.coerceAtLeast(2.5f)
+                                    else -> rawStep.coerceAtLeast(0.5f)
+                                }
+                            }
 
                             val roundedWeight = when {
                                 positionMultiplier >= 0.99f -> base
-                                savedCat.contains("Halter", ignoreCase = true) &&
-                                    !com.example.utils.WeightCalculator.hasExplicitCustomStep(context, exercise.name) -> {
+                                !isLbs && isDumbbell -> {
                                     com.example.utils.WeightCalculator.roundToAvailableWeight(rawNewWeight, "Halteres")
                                 }
+                                !isLbs && isBarbell -> {
+                                    com.example.utils.WeightCalculator.snapBarbellWeight(rawNewWeight, minWeight = 0f)
+                                }
                                 else -> {
-                                    val stepsCount = kotlin.math.round(rawNewWeight / step)
-                                    (kotlin.math.round(stepsCount * step * 100f) / 100f).coerceAtLeast(step)
+                                    val stepsCount = kotlin.math.round(rawNewWeight.toDouble() / step.toDouble())
+                                    com.example.utils.WeightCalculator.roundClean((stepsCount * step.toDouble()).toFloat()).coerceAtLeast(step)
                                 }
                             }
                             set.copy(weight = roundedWeight, baseWeight = base)

@@ -350,7 +350,8 @@ data class WorkoutSet(
     val baseWeight: Float? = null,
     val setType: SetType = SetType.STANDARD,
     val targetRepRange: String? = null,
-    val durationSeconds: Int? = null
+    val durationSeconds: Int? = null,
+    val isManualWeight: Boolean = false
 ) {
     val setId: SetId get() = SetId(id)
     val rpeRangeVal: RpeRange get() = RpeRange.parse(rpe)

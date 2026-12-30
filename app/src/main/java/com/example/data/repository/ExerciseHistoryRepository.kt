@@ -487,7 +487,7 @@ object ExerciseHistoryRepository {
             )
         }
 
-        val normalizedBase = (kotlin.math.round(baseWeight * 10f) / 10f).coerceAtLeast(0f)
+        val normalizedBase = WeightCalculator.roundClean(baseWeight).coerceAtLeast(0f)
 
         // Regra explícita de Deload (-10% arredondado ao equipamento)
         if (TrainingKnowledgeBase.ProgressionStrategies.isDeloadMode(progressionType)) {
@@ -538,39 +538,63 @@ object ExerciseHistoryRepository {
 
         if (resolvedStrategy != null && latestSessionMeetsCriteria && (normalizedBase > 0f || isZeroBasePlateLoaded)) {
             val detailedCategory = WeightCalculator.inferDetailedEquipmentCategory(exerciseNameOrId, effectiveEquipment)
-            val ceilingEquipmentHint = if (isDumbbellEx) "Halteres" else "$effectiveEquipment $detailedCategory"
+            val isBarbellEx = !isDumbbellEx &&
+                WeightCalculator.isBarbellOrSmithEquipment(detailedCategory) &&
+                !detailedCategory.contains("articulad", ignoreCase = true) &&
+                !detailedCategory.contains("anilha", ignoreCase = true)
+            val ceilingEquipmentHint = when {
+                isDumbbellEx -> "Halteres"
+                isBarbellEx -> "Barra"
+                else -> "$effectiveEquipment $detailedCategory"
+            }
             val maxCeilingKg = TrainingKnowledgeBase.ProgressionStrategies.maxConservativeIncrementKg(ceilingEquipmentHint)
 
-            val equipmentStep = WeightCalculator.getSavedWeightStep(
-                context = null,
-                exerciseName = exerciseNameOrId,
-                fallbackEquipment = effectiveEquipment,
-                currentWeight = normalizedBase
-            ).coerceIn(0.5f, maxCeilingKg)
+            val equipmentStep = when {
+                isDumbbellEx -> 2.0f
+                isBarbellEx -> 2.5f
+                else -> WeightCalculator.getSavedWeightStep(
+                    context = null,
+                    exerciseName = exerciseNameOrId,
+                    fallbackEquipment = effectiveEquipment,
+                    currentWeight = normalizedBase
+                ).coerceIn(0.5f, maxCeilingKg)
+            }
 
-            val rawProgressed = normalizedBase + equipmentStep
-            val roundedCandidate = WeightCalculator.roundToAvailableWeight(rawProgressed, effectiveEquipment, gymProfile)
+            val rawProgressed = WeightCalculator.roundClean(normalizedBase + equipmentStep)
+            val roundedCandidate = when {
+                isBarbellEx -> WeightCalculator.snapBarbellWeight(rawProgressed, minWeight = 0f)
+                else -> WeightCalculator.roundToAvailableWeight(rawProgressed, effectiveEquipment, gymProfile)
+            }
 
             // Teto rígido anti-salto: garante que o arredondamento nunca exceda 1 degrau conservador nem o teto da categoria
+            val maxAllowedKg = WeightCalculator.roundClean(normalizedBase + maxCeilingKg)
             val safeProgressedWeight = when {
                 roundedCandidate - normalizedBase > maxCeilingKg + 0.001f -> {
-                    if (isDumbbellEx && normalizedBase >= 10f) {
-                        val maxAllowedInt = kotlin.math.floor((normalizedBase + maxCeilingKg).toDouble()).toInt()
-                        val evenCap = if (maxAllowedInt % 2 != 0) maxAllowedInt - 1 else maxAllowedInt
-                        evenCap.toFloat().coerceAtLeast(normalizedBase + 1.0f)
-                    } else {
-                        (kotlin.math.round((normalizedBase + maxCeilingKg) * 10f) / 10f)
+                    when {
+                        isDumbbellEx -> {
+                            val maxAllowedInt = kotlin.math.floor((normalizedBase + maxCeilingKg).toDouble()).toInt()
+                            val evenCap = if (maxAllowedInt % 2 != 0) maxAllowedInt - 1 else maxAllowedInt
+                            evenCap.toFloat().coerceAtLeast(normalizedBase)
+                        }
+                        isBarbellEx -> WeightCalculator.snapBarbellWeight(maxAllowedKg, minWeight = 0f)
+                        else -> maxAllowedKg
                     }
                 }
                 roundedCandidate <= normalizedBase -> {
-                    (kotlin.math.round(rawProgressed * 10f) / 10f)
+                    when {
+                        isDumbbellEx -> {
+                            val nextInt = kotlin.math.ceil(normalizedBase.toDouble()).toInt()
+                            val evenUp = if (nextInt % 2 != 0) nextInt + 1 else nextInt + 2
+                            evenUp.toFloat()
+                        }
+                        isBarbellEx -> WeightCalculator.snapBarbellWeight(normalizedBase + 2.5f, minWeight = 0f)
+                        else -> rawProgressed
+                    }
                 }
-                else -> {
-                    (kotlin.math.round(roundedCandidate * 10f) / 10f)
-                }
-            }.coerceAtMost(kotlin.math.round((normalizedBase + maxCeilingKg) * 10f) / 10f)
+                else -> WeightCalculator.roundClean(roundedCandidate)
+            }.coerceAtMost(maxAllowedKg)
 
-            val finalDelta = (kotlin.math.round((safeProgressedWeight - normalizedBase) * 10f) / 10f).coerceAtLeast(0f)
+            val finalDelta = WeightCalculator.roundClean(safeProgressedWeight - normalizedBase).coerceAtLeast(0f)
 
             Log.d(
                 TAG,

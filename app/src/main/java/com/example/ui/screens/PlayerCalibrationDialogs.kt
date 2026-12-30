@@ -387,7 +387,7 @@ internal fun PlayerInlineSetEditDialog(
         if (targetField == "weight") {
             if (isPlateLoadedMachine && !isTotalPlateMode) {
                 val perSide = ((set.weight - tareKg).coerceAtLeast(0f)) / 2f
-                if (perSide % 1f == 0f) perSide.toInt().toString() else String.format(Locale.US, "%.1f", perSide)
+                WeightCalculator.formatStepNumber(perSide)
             } else {
                 initialWeightStr
             }
@@ -444,11 +444,7 @@ internal fun PlayerInlineSetEditDialog(
                                         } else {
                                             ((currentTotal - tareKg).coerceAtLeast(0f)) / 2f
                                         }
-                                        val formatted = if (converted % 1f == 0f) {
-                                            converted.toInt().toString()
-                                        } else {
-                                            String.format(Locale.US, "%.1f", converted)
-                                        }
+                                        val formatted = WeightCalculator.formatStepNumber(converted)
                                         textFieldValue = TextFieldValue(
                                             text = formatted,
                                             selection = TextRange(0, formatted.length)
@@ -480,7 +476,7 @@ internal fun PlayerInlineSetEditDialog(
                     label = { Text(if (targetField == "weight") weightLabelText else "Repetições") },
                     placeholder = {
                         Text(
-                            text = if (targetField == "weight") (if (isAbdominal) "${set.weight.toInt()}" else "${set.weight}") else "${set.reps}",
+                            text = if (targetField == "weight") (if (isAbdominal) "${set.weight.toInt()}" else WeightCalculator.formatStepNumber(set.weight)) else "${set.reps}",
                             color = Color.White.copy(alpha = 0.4f)
                         )
                     },
@@ -784,7 +780,7 @@ internal fun PlayerWeightsCalibrationDialog(
                             ) {
                                 WeightCalculator.LBS_STEP_PRESETS.forEach { lbsPreset ->
                                     val isPresetSelected = kotlin.math.abs(selectedStepLbs - lbsPreset) < 0.1f
-                                    val kgEquiv = String.format(ptBr, "%.1f", lbsPreset * WeightCalculator.LBS_TO_KG)
+                                    val kgEquiv = WeightCalculator.formatStepNumber(lbsPreset * WeightCalculator.LBS_TO_KG)
                                     Surface(
                                         onClick = {
                                             selectedStepLbs = lbsPreset
